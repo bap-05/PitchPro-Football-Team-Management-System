@@ -3,7 +3,7 @@ services:
     name: pitchpro
     runtime: node
     plan: free
-    buildCommand: npm ci --prefix pitchpro-backend && npm ci --prefix pitchpro-frontend && npm run build --prefix pitchpro-frontend
+    buildCommand: npm ci --prefix pitchpro-backend && npm ci --include=dev --prefix pitchpro-frontend && npm run build --prefix pitchpro-frontend
     startCommand: npm start --prefix pitchpro-backend
     healthCheckPath: /api/v1/health
     envVars:
