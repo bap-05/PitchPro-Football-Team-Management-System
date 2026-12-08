@@ -51,6 +51,7 @@ export function PlayerProfilePage() {
     currentUser,
     seasonStats,
     updatePlayer,
+    uploadPlayerAvatar,
     upsertRating,
   } = usePitchPro();
   const { addToast } = useToast();
@@ -72,6 +73,7 @@ export function PlayerProfilePage() {
     directRedCards: 0,
     secondYellowCards: 0,
     minutesPlayed: 0,
+    minuteMatchCount: 0,
     passesCompleted: 0,
     passesAttempted: 0,
     passMatchCount: 0,
@@ -79,10 +81,14 @@ export function PlayerProfilePage() {
 
   const [editOpen, setEditOpen] = useState(false);
   const [ratingOpen, setRatingOpen] = useState(false);
+  const [ratingRevision, setRatingRevision] = useState(playerRating?.editRevision ?? 0);
   const [avatarError, setAvatarError] = useState(false);
 
   const [editForm, setEditForm] = useState(() => ({
     fullName: player?.fullName || '',
+    dob: player?.dob?.slice(0, 10) || '',
+    nationality: player?.nationality || '',
+    secondaryPositions: player?.secondaryPositions || [],
     primaryPosition: player?.primaryPosition || 'CM',
     fitnessStatus: player?.fitnessStatus || 'FIT',
     preferredFoot: player?.preferredFoot || 'RIGHT',
@@ -90,6 +96,10 @@ export function PlayerProfilePage() {
     weightKg: player?.weightKg || '',
     shirtNumber: reg?.shirtNumber || '',
     regStatus: reg?.status || 'ACTIVE',
+    joinedOn: reg?.joinedOn?.slice(0, 10) || '',
+    leftOn: reg?.leftOn?.slice(0, 10) || '',
+    profileRevision: player?.profileRevision ?? 0,
+    registrationRevision: reg?.registrationRevision ?? 0,
   }));
   const [editErr, setEditErr] = useState({});
 
@@ -122,7 +132,7 @@ export function PlayerProfilePage() {
     );
   }
 
-  const handleAvatarUpload = (e) => {
+  const handleAvatarUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setAvatarError(false);
@@ -137,28 +147,36 @@ export function PlayerProfilePage() {
       addToast('Dung lượng ảnh vượt quá 5 MB (NFR-09). Ảnh cũ được giữ nguyên.', 'error');
       return;
     }
-    const url = URL.createObjectURL(file);
-    updatePlayer(player._id, { avatarUrl: url });
+    const result = await uploadPlayerAvatar(player._id, file);
+    if (!result.ok) setAvatarError(true);
+    e.target.value = '';
   };
 
-  const handleSaveProfile = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
-    const res = updatePlayer(
+    const res = await updatePlayer(
       player._id,
       {
         fullName: editForm.fullName.trim(),
+        dob: editForm.dob,
+        nationality: editForm.nationality.trim() || null,
+        secondaryPositions: editForm.secondaryPositions,
         primaryPosition: editForm.primaryPosition,
         fitnessStatus: editForm.fitnessStatus,
         preferredFoot: editForm.preferredFoot,
         heightCm: editForm.heightCm ? Number(editForm.heightCm) : null,
         weightKg: editForm.weightKg ? Number(editForm.weightKg) : null,
       },
-      reg
+      reg && !isSeasonClosed
         ? {
             shirtNumber: Number(editForm.shirtNumber),
             status: editForm.regStatus,
+            joinedOn: editForm.joinedOn,
+            leftOn: editForm.leftOn || null,
+            registrationRevision: editForm.registrationRevision,
           }
-        : null
+        : null,
+      editForm.profileRevision
     );
     if (!res.ok) {
       if (res.fieldError) setEditErr(res.fieldError);
@@ -168,7 +186,7 @@ export function PlayerProfilePage() {
     setEditOpen(false);
   };
 
-  const handleSaveRatings = (e) => {
+  const handleSaveRatings = async (e) => {
     e.preventDefault();
     const parsed = {};
     for (const item of RATING_KEYS) {
@@ -180,8 +198,8 @@ export function PlayerProfilePage() {
         parsed[item.key] = num;
       }
     }
-    upsertRating(player._id, selectedSeasonId, parsed);
-    setRatingOpen(false);
+    const result = await upsertRating(player._id, selectedSeasonId, parsed, ratingRevision);
+    if (result.ok) setRatingOpen(false);
   };
 
   return (
@@ -203,6 +221,9 @@ export function PlayerProfilePage() {
               onClick={() => {
                 setEditForm({
                   fullName: player.fullName,
+                  dob: player.dob?.slice(0, 10) || '',
+                  nationality: player.nationality || '',
+                  secondaryPositions: player.secondaryPositions || [],
                   primaryPosition: player.primaryPosition,
                   fitnessStatus: player.fitnessStatus,
                   preferredFoot: player.preferredFoot,
@@ -210,6 +231,10 @@ export function PlayerProfilePage() {
                   weightKg: player.weightKg || '',
                   shirtNumber: reg?.shirtNumber || '',
                   regStatus: reg?.status || 'ACTIVE',
+                  joinedOn: reg?.joinedOn?.slice(0, 10) || '',
+                  leftOn: reg?.leftOn?.slice(0, 10) || '',
+                  profileRevision: player.profileRevision ?? 0,
+                  registrationRevision: reg?.registrationRevision ?? 0,
                 });
                 setEditOpen(true);
               }}
@@ -229,6 +254,7 @@ export function PlayerProfilePage() {
                     defending: playerRating?.defending ?? '',
                     tackling: playerRating?.tackling ?? '',
                   });
+                  setRatingRevision(playerRating?.editRevision ?? 0);
                   setRatingOpen(true);
                 }}
               >
@@ -341,7 +367,7 @@ export function PlayerProfilePage() {
                 <StatBox label="Ra sân" value={stats.appearances} sub={`Đá chính: ${stats.starts}`} />
                 <StatBox label="Bàn thắng" value={stats.goals} accent="emerald" />
                 <StatBox label="Kiến tạo" value={stats.assists} accent="emerald" />
-                <StatBox label="Phút thi đấu" value={`${stats.minutesPlayed}'`} />
+                <StatBox label="Phút thi đấu" value={stats.minuteMatchCount ? `${stats.minutesPlayed}'` : '—'} />
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -491,6 +517,20 @@ export function PlayerProfilePage() {
             />
           </Field>
           <div className="grid grid-cols-2 gap-3">
+            <Field label="Ngày sinh" required><Input type="date" required value={editForm.dob} onChange={(e) => setEditForm({ ...editForm, dob: e.target.value })} /></Field>
+            <Field label="Quốc tịch"><Input value={editForm.nationality} onChange={(e) => setEditForm({ ...editForm, nationality: e.target.value })} /></Field>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Chiều cao (cm)" htmlFor="player-height" hint="Từ 100 đến 230 cm; có thể để trống.">
+              <Input id="player-height" type="number" min={100} max={230} step="any" inputMode="decimal" value={editForm.heightCm} onChange={(e) => setEditForm({ ...editForm, heightCm: e.target.value })} placeholder="Ví dụ: 175" />
+            </Field>
+            <Field label="Cân nặng (kg)" htmlFor="player-weight" hint="Từ 25 đến 200 kg; có thể để trống.">
+              <Input id="player-weight" type="number" min={25} max={200} step="any" inputMode="decimal" value={editForm.weightKg} onChange={(e) => setEditForm({ ...editForm, weightKg: e.target.value })} placeholder="Ví dụ: 70" />
+            </Field>
+          </div>
+          <Field label="Vị trí phụ"><div className="flex flex-wrap gap-2">{POSITIONS.map((position) => <label key={position} className="flex items-center gap-1 text-xs"><input type="checkbox" checked={editForm.secondaryPositions.includes(position)} onChange={(e) => setEditForm((old) => ({ ...old, secondaryPositions: e.target.checked ? [...old.secondaryPositions, position] : old.secondaryPositions.filter((p) => p !== position) }))} />{position}</label>)}</div></Field>
+          <Field label="Chân thuận"><Select value={editForm.preferredFoot} onChange={(e) => setEditForm({ ...editForm, preferredFoot: e.target.value })}>{Object.entries(FOOT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
+          <div className="grid grid-cols-2 gap-3">
             <Field label="Vị trí chính">
               <Select
                 value={editForm.primaryPosition}
@@ -531,6 +571,8 @@ export function PlayerProfilePage() {
                     <option value="LEFT">LEFT</option>
                   </Select>
                 </Field>
+                <Field label="Ngày tham gia"><Input type="date" required value={editForm.joinedOn} onChange={(e) => setEditForm({ ...editForm, joinedOn: e.target.value })} /></Field>
+                <Field label="Ngày rời đội (nếu có)"><Input type="date" min={editForm.joinedOn || undefined} value={editForm.leftOn} onChange={(e) => setEditForm({ ...editForm, leftOn: e.target.value })} /></Field>
               </>
             )}
           </div>

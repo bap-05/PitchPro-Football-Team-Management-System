@@ -287,6 +287,13 @@ export const INITIAL_PLAYERS = [
     email: 'phuong.nc@pitchpro.local',
     version: 2,
   },
+
+  { _id: 'p17', fullName: 'Nguyễn Đình Triệu', dob: '1991-11-04', nationality: 'Việt Nam', primaryPosition: 'GK', secondaryPositions: [], heightCm: null, weightKg: null, preferredFoot: 'RIGHT', avatarUrl: null, fitnessStatus: 'FIT', archivedAt: null, version: 1 },
+  { _id: 'p18', fullName: 'Võ Minh Trọng', dob: '2001-10-24', nationality: 'Việt Nam', primaryPosition: 'LB', secondaryPositions: [], heightCm: null, weightKg: null, preferredFoot: 'LEFT', avatarUrl: null, fitnessStatus: 'FIT', archivedAt: null, version: 1 },
+  { _id: 'p19', fullName: 'Vũ Văn Thanh', dob: '1996-04-14', nationality: 'Việt Nam', primaryPosition: 'RB', secondaryPositions: [], heightCm: null, weightKg: null, preferredFoot: 'RIGHT', avatarUrl: null, fitnessStatus: 'FIT', archivedAt: null, version: 1 },
+  { _id: 'p20', fullName: 'Nguyễn Thái Sơn', dob: '2003-07-13', nationality: 'Việt Nam', primaryPosition: 'CM', secondaryPositions: [], heightCm: null, weightKg: null, preferredFoot: 'RIGHT', avatarUrl: null, fitnessStatus: 'FIT', archivedAt: null, version: 1 },
+  { _id: 'p21', fullName: 'Nguyễn Đình Bắc', dob: '2004-08-19', nationality: 'Việt Nam', primaryPosition: 'LW', secondaryPositions: [], heightCm: null, weightKg: null, preferredFoot: 'RIGHT', avatarUrl: null, fitnessStatus: 'FIT', archivedAt: null, version: 1 },
+  { _id: 'p22', fullName: 'Nguyễn Hai Long', dob: '2000-08-27', nationality: 'Việt Nam', primaryPosition: 'CM', secondaryPositions: [], heightCm: null, weightKg: null, preferredFoot: 'RIGHT', avatarUrl: null, fitnessStatus: 'FIT', archivedAt: null, version: 1 },
 ];
 
 export const INITIAL_REGISTRATIONS = [
@@ -305,6 +312,12 @@ export const INITIAL_REGISTRATIONS = [
   { _id: 'reg_13', teamId: 'team_1', seasonId: 'season_2026', playerId: 'p13', shirtNumber: 11, status: 'ON_LOAN', joinedOn: '2026-01-15', leftOn: null },
   { _id: 'reg_14', teamId: 'team_1', seasonId: 'season_2026', playerId: 'p14', shirtNumber: 24, status: 'ACTIVE', joinedOn: '2026-02-01', leftOn: null },
   { _id: 'reg_15', teamId: 'team_1', seasonId: 'season_2026', playerId: 'p15', shirtNumber: 1, status: 'ACTIVE', joinedOn: '2026-01-15', leftOn: null },
+  { _id: 'reg_17', teamId: 'team_1', seasonId: 'season_2026', playerId: 'p17', shirtNumber: 21, status: 'ACTIVE', joinedOn: '2026-12-01', leftOn: null },
+  { _id: 'reg_18', teamId: 'team_1', seasonId: 'season_2026', playerId: 'p18', shirtNumber: 12, status: 'ACTIVE', joinedOn: '2026-12-01', leftOn: null },
+  { _id: 'reg_19', teamId: 'team_1', seasonId: 'season_2026', playerId: 'p19', shirtNumber: 17, status: 'ACTIVE', joinedOn: '2026-12-01', leftOn: null },
+  { _id: 'reg_20', teamId: 'team_1', seasonId: 'season_2026', playerId: 'p20', shirtNumber: 26, status: 'ACTIVE', joinedOn: '2026-12-01', leftOn: null },
+  { _id: 'reg_21', teamId: 'team_1', seasonId: 'season_2026', playerId: 'p21', shirtNumber: 15, status: 'ACTIVE', joinedOn: '2026-12-01', leftOn: null },
+  { _id: 'reg_22', teamId: 'team_1', seasonId: 'season_2026', playerId: 'p22', shirtNumber: 25, status: 'ACTIVE', joinedOn: '2026-12-01', leftOn: null },
   // 2025 historical registrations
   { _id: 'reg_25_10', teamId: 'team_1', seasonId: 'season_2025', playerId: 'p10', shirtNumber: 22, status: 'ACTIVE', joinedOn: '2025-02-01', leftOn: null },
   { _id: 'reg_25_8', teamId: 'team_1', seasonId: 'season_2025', playerId: 'p8', shirtNumber: 19, status: 'ACTIVE', joinedOn: '2025-02-01', leftOn: null },

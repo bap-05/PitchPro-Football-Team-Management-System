@@ -35,7 +35,7 @@ export function CardTitle({ className, children }) {
   );
 }
 
-export function CardContent({ className, children }) {
-  return <div className={cn('p-5', className)}>{children}</div>;
+export function CardContent({ className, children, ...props }) {
+  return <div className={cn('p-5', className)} {...props}>{children}</div>;
 }
 

@@ -36,6 +36,7 @@ const playerRatingSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    editRevision: { type: Number, default: 0, min: 0 },
   },
   {
     timestamps: true,

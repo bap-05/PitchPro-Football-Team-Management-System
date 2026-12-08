@@ -46,6 +46,19 @@ export const ATTENDANCE_META = {
   ABSENT: { label: 'Vắng mặt', tone: 'rose' },
 };
 
+// Interpret a wall-clock date and time in the team's configured IANA timezone.
+export function dateTimeInZone(date, time, timeZone = 'Asia/Ho_Chi_Minh') {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) return new Date(NaN);
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.split(':').map(Number);
+  const desired = Date.UTC(year, month - 1, day, hour, minute);
+  const formatter = new Intl.DateTimeFormat('en-GB', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const wallTime = (timestamp) => { const p = Object.fromEntries(formatter.formatToParts(new Date(timestamp)).map(({ type, value }) => [type, value])); return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second)); };
+  let result = desired;
+  for (let i = 0; i < 3; i += 1) result += desired - wallTime(result);
+  return wallTime(result) === desired ? new Date(result) : new Date(NaN);
+}
+
 // Format ISO timestamp to dd/MM/yyyy in team timezone (default Asia/Ho_Chi_Minh)
 export function formatDate(dateInput, timeZone = 'Asia/Ho_Chi_Minh', isCalendarDate = false) {
   if (!dateInput) return '—';

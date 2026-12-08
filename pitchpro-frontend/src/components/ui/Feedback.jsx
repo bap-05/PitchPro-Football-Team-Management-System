@@ -1,8 +1,9 @@
 import { getInitials, cn } from '../../utils/format';
+import { apiClient } from '../../api/client';
 
 export function EmptyState({ icon: Icon, title, description, action }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-6 py-12 text-center dark:border-slate-800 dark:bg-slate-900/40">
+    <div className="empty-state-enter flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-6 py-12 text-center dark:border-slate-800 dark:bg-slate-900/40">
       {Icon && (
         <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
           <Icon className="h-6 w-6" aria-hidden="true" />
@@ -27,7 +28,7 @@ export function PlayerAvatar({ src, name, size = 'md', className }) {
   if (src) {
     return (
       <img
-        src={src}
+        src={src.startsWith('/uploads/') ? new URL(src, apiClient.defaults.baseURL).href : src}
         alt={name}
         className={cn(
           'shrink-0 rounded-full border border-slate-200 object-cover dark:border-slate-700',

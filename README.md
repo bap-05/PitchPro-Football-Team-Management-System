@@ -247,7 +247,7 @@ MVP không xử lý hiệp phụ, loạt luân lưu, thay người quay vòng ho
 - **BR-27:** `elapsedSeconds` tính thời gian thi đấu lũy kế, gồm bù giờ và bỏ thời gian nghỉ giữa hiệp. `actualDurationSeconds` dùng cùng quy ước; không lấy chênh lệch thời gian trên đồng hồ treo tường. MVP hiển thị thời gian lũy kế, chưa hỗ trợ định dạng chuyên biệt 45+2/90+3.
 - **BR-28:** Các kiểm tra đội hình, thay người và trạng thái trên sân áp dụng đầy đủ cho TEAM. Với OPPONENT, MVP chỉ bắt buộc các bàn thắng/phản lưới ảnh hưởng tỷ số; không yêu cầu đội hình, thẻ hoặc thay người đối thủ. `side` là phía của người thực hiện sự kiện; OWN_GOAL được cộng cho phía còn lại. Sự kiện của TEAM phải có tham chiếu cầu thủ tương ứng; sự kiện của OPPONENT không được tham chiếu cầu thủ của đội.
 - **BR-29:** Sau khi bị truất quyền, cầu thủ không thể ghi bàn, kiến tạo, vào sân hay nhận thêm sự kiện thẻ làm tăng lần truất quyền trong cùng trận. Nếu bị truất quyền khi đang đá, giảm người trên sân và không thay bằng dự bị. Mọi điều kiện được kiểm tra lại theo thứ tự thời gian khi sửa/xóa một sự kiện trước đó.
-- **BR-30:** Khi xác nhận, mỗi người trong đội hình phải có đúng một `playerMatchStats`. Dự bị không vào sân có `played=false`, `minutesPlayed=0`, không có đường chuyền; `started` và `played` do backend suy ra. Cầu thủ ra sân phải có số phút đã nhập; tổng đường chuyền là số nguyên không âm hoặc cặp null.
+- **BR-30:** Khi lưu kết quả, mỗi cầu thủ đã ra sân có một `playerMatchStats`; `started` và `played` do backend suy ra từ đội hình và thay người. Nếu chưa nhập phút hoặc đường chuyền thì để `null`, không tự suy đoán; số phút đã nhập là số nguyên không âm. Dự bị không vào sân không được có số phút dương.
 
 ## 6. Luồng xử lý chính
 

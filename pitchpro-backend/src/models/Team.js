@@ -25,6 +25,7 @@ const teamSchema = new mongoose.Schema(
       default: null,
       trim: true,
     },
+    configRevision: { type: Number, default: 0, min: 0 },
   },
   {
     timestamps: true,

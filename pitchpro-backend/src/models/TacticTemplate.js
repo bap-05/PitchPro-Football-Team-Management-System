@@ -30,6 +30,7 @@ const tacticTemplateSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    editRevision: { type: Number, default: 0, min: 0 },
   },
   {
     timestamps: true,

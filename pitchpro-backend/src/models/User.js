@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 
 const userSchema = new mongoose.Schema(
   {
+    fullName: { type: String, trim: true, default: null, maxlength: 100 },
     email: {
       type: String,
       required: [true, 'Email is required'],
@@ -27,9 +28,10 @@ const userSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['ACTIVE', 'LOCKED'],
+      enum: ['ACTIVE', 'LOCKED', 'DELETED'],
       default: 'ACTIVE',
     },
+    authVersion: { type: Number, default: 0, min: 0 },
     mustChangePassword: {
       type: Boolean,
       default: false,

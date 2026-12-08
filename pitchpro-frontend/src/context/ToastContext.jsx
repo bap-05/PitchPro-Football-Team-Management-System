@@ -50,7 +50,7 @@ export function ToastProvider({ children }) {
               key={t.id}
               role="status"
               className={cn(
-                'pointer-events-auto flex items-start gap-3 rounded-xl border p-3.5 shadow-lg transition-all',
+                'toast-enter pointer-events-auto flex items-start gap-3 rounded-xl border p-3.5 shadow-lg transition-all',
                 TONES[t.type] || TONES.info
               )}
             >

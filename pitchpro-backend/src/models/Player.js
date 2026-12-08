@@ -75,6 +75,7 @@ const playerSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    profileRevision: { type: Number, default: 0, min: 0 },
   },
   {
     timestamps: true,

@@ -1,628 +1,290 @@
-import { useMemo, useState } from 'react';
-import {
-  INITIAL_ATTENDANCES,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_LINEUPS,
-  INITIAL_MATCH_EVENTS,
-  INITIAL_MATCHES,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_PLAYER_MATCH_STATS,
-  INITIAL_PLAYERS,
-  INITIAL_RATINGS,
-  INITIAL_REGISTRATIONS,
-  INITIAL_SEASONS,
-  INITIAL_SUSPENSIONS,
-  INITIAL_TACTICS,
-  INITIAL_TEAM,
-  INITIAL_TRAININGS,
-  INITIAL_USERS,
-} from '../data/seedData';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { apiClient, refreshSession, setAccessToken, getMutationState } from '../api/client';
 import { PitchProContext, useToast } from './contexts';
+import { missingLineupAppearances } from '../utils/matchHistory';
+
+const EMPTY_TEAM = { name: 'PitchPro', timezone: 'Asia/Ho_Chi_Minh', defaultVenue: '' };
+const messageFor = (error) => error.response?.data?.error?.message || 'Không thể kết nối backend. Vui lòng kiểm tra server.';
+const normalizeUser = (user) => user ? { ...user, fullName: user.fullName || user.email } : null;
 
 export function PitchProProvider({ children }) {
   const { addToast } = useToast();
+  const [team, setTeam] = useState(EMPTY_TEAM);
+  const [seasons, setSeasons] = useState([]);
+  const [selectedSeasonId, setSelectedSeasonId] = useState('');
+  const [players, setPlayers] = useState([]);
+  const [historicalPlayers, setHistoricalPlayers] = useState([]);
+  const [registrations, setRegistrations] = useState([]);
+  const [ratings, setRatings] = useState([]);
+  const [suspensions, setSuspensions] = useState([]);
+  const [tactics, setTactics] = useState([]);
+  const [matches, setMatches] = useState([]);
+  const [lineups, setLineups] = useState([]);
+  const [matchEvents, setMatchEvents] = useState([]);
+  const [playerMatchStats, setPlayerMatchStats] = useState([]);
+  const [trainings, setTrainings] = useState([]);
+  const [attendances, setAttendances] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+  const [notificationCursor, setNotificationCursor] = useState(undefined);
+  const [loadingNotifications, setLoadingNotifications] = useState(false);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [dataError, setDataError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const [team, setTeam] = useState(INITIAL_TEAM);
-  const [seasons, setSeasons] = useState(INITIAL_SEASONS);
-  const [selectedSeasonId, setSelectedSeasonId] = useState('season_2026');
-  const [players, setPlayers] = useState(INITIAL_PLAYERS);
-  const [registrations, setRegistrations] = useState(INITIAL_REGISTRATIONS);
-  const [ratings, setRatings] = useState(INITIAL_RATINGS);
-  const [suspensions, setSuspensions] = useState(INITIAL_SUSPENSIONS);
-  const [tactics, setTactics] = useState(INITIAL_TACTICS);
-  const [matches, setMatches] = useState(INITIAL_MATCHES);
-  const [lineups, setLineups] = useState(INITIAL_LINEUPS);
-  const [matchEvents, setMatchEvents] = useState(INITIAL_MATCH_EVENTS);
-  const [playerMatchStats, setPlayerMatchStats] = useState(INITIAL_PLAYER_MATCH_STATS);
-  const [trainings, setTrainings] = useState(INITIAL_TRAININGS);
-  const [attendances, setAttendances] = useState(INITIAL_ATTENDANCES);
-  const [users, setUsers] = useState(INITIAL_USERS);
-  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
-  const [auditLogs, setAuditLogs] = useState(INITIAL_AUDIT_LOGS);
+  useEffect(() => {
+    let active = true;
+    refreshSession().then((data) => { if (active) { setDataLoading(!data.user.mustChangePassword); setCurrentUser(normalizeUser(data.user)); } }).catch(() => { if (active) setAccessToken(null); }).finally(() => { if (active) setAuthLoading(false); });
+    return () => { active = false; };
+  }, []);
 
-  const [currentUser, setCurrentUser] = useState(INITIAL_USERS[1]); // Default HLV Manager for rich preview, or login flow
+  const currentUserId = currentUser?._id;
+  const mustChangePassword = currentUser?.mustChangePassword;
+  useEffect(() => {
+    if (!currentUserId || mustChangePassword) return undefined;
+    let active = true;
+    apiClient.get('/bootstrap').then(({ data }) => {
+      if (!active) return;
+      setTeam(data.team); setSeasons(data.seasons); setPlayers(data.players); setHistoricalPlayers(data.historicalPlayers || []); setRegistrations(data.registrations);
+      setRatings(data.ratings); setSuspensions(data.suspensions); setTactics(data.tactics); setMatches(data.matches);
+      setLineups(data.lineups); setMatchEvents(data.matchEvents); setPlayerMatchStats(data.playerMatchStats);
+      setTrainings(data.trainings); setAttendances(data.attendances); setUsers(data.users.map(normalizeUser));
+      setAuditLogs(data.auditLogs);
+      setSelectedSeasonId((previous) => data.seasons.some((s) => s._id === previous) ? previous : (data.seasons.find((s) => s.status === 'ACTIVE')?._id || data.seasons[0]?._id || ''));
+      setDataError(''); setDataLoading(false);
+    }).catch((error) => {
+      if (!active) return;
+      setDataError(messageFor(error)); setDataLoading(false);
+    });
+    return () => { active = false; };
+  }, [currentUserId, mustChangePassword, reloadKey]);
 
-  const selectedSeason = useMemo(
-    () => seasons.find((s) => s._id === selectedSeasonId) || seasons[0],
-    [seasons, selectedSeasonId]
-  );
+  useEffect(() => {
+    if (!currentUserId || mustChangePassword) return undefined;
+    let active = true;
+    const refresh = async () => {
+      if (document.visibilityState === 'hidden') return;
+      try { const { data } = await apiClient.get('/notifications'); if (active) { setNotifications((old) => [...data.notifications, ...old.filter((n) => !data.notifications.some((fresh) => fresh._id === n._id))]); setUnreadNotificationCount(data.unreadCount); setNotificationCursor((previous) => previous === undefined ? data.nextCursor : previous); } } catch { /* retry on the next interval */ }
+      if (currentUser?.role === 'ADMIN') {
+        try { const { data } = await apiClient.get('/admin/audit-logs'); if (active) setAuditLogs(data.auditLogs); } catch { /* retry on the next interval */ }
+      }
+      const before = getMutationState();
+      if (before.pending) return;
+      try {
+        const { data } = await apiClient.get('/bootstrap');
+        const after = getMutationState();
+        if (!active || after.pending || before.revision !== after.revision) return;
+        setTeam(data.team); setSeasons(data.seasons); setPlayers(data.players); setHistoricalPlayers(data.historicalPlayers || []); setRegistrations(data.registrations);
+        setRatings(data.ratings); setSuspensions(data.suspensions); setTactics(data.tactics); setMatches(data.matches);
+        setLineups(data.lineups); setMatchEvents(data.matchEvents); setPlayerMatchStats(data.playerMatchStats);
+        setTrainings(data.trainings); setAttendances(data.attendances); setUsers(data.users.map(normalizeUser));
+      } catch { /* retry on the next interval */ }
+    };
+    refresh();
+    const timer = setInterval(refresh, 10000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [currentUserId, mustChangePassword, currentUser?.role]);
 
+  const selectedSeason = useMemo(() => seasons.find((s) => s._id === selectedSeasonId) || seasons[0], [seasons, selectedSeasonId]);
   const isSeasonClosed = selectedSeason?.status === 'CLOSED';
   const isAdmin = currentUser?.role === 'ADMIN';
   const isManager = currentUser?.role === 'MANAGER';
   const isPlayer = currentUser?.role === 'PLAYER';
   const canManageSport = isAdmin || isManager;
-
-  const appendAudit = (action, entityType, entityId, changedFields = {}, reason = null) => {
-    setAuditLogs((prev) => [
-      {
-        _id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-        actorId: currentUser?._id || null,
-        action,
-        entityType,
-        entityId,
-        changedFields,
-        reason,
-        createdAt: new Date().toISOString(),
-      },
-      ...prev,
-    ]);
+  const reloadData = useCallback(() => { setDataError(''); setDataLoading(true); setReloadKey((n) => n + 1); }, []);
+  const refreshNotificationTarget = async (notification) => {
+    try {
+      const { data } = await apiClient.get('/bootstrap');
+      const target = notification.entityType === 'MATCH' ? data.matches.find((m) => m._id === notification.entityId) : notification.entityType === 'TRAINING' ? data.trainings.find((t) => t._id === notification.entityId) : null;
+      setTeam(data.team); setSeasons(data.seasons); setPlayers(data.players); setHistoricalPlayers(data.historicalPlayers || []); setRegistrations(data.registrations);
+      setRatings(data.ratings); setSuspensions(data.suspensions); setTactics(data.tactics); setMatches(data.matches);
+      setLineups(data.lineups); setMatchEvents(data.matchEvents); setPlayerMatchStats(data.playerMatchStats);
+      setTrainings(data.trainings); setAttendances(data.attendances); setUsers(data.users.map(normalizeUser)); setAuditLogs(data.auditLogs);
+      if (target?.seasonId) setSelectedSeasonId(target.seasonId);
+      if (!target && notification.entityType === 'TRAINING') {
+        const { data: details } = await apiClient.get(`/notifications/${notification._id}/training`);
+        return { training: details.training };
+      }
+      if (!target) { addToast('Nội dung không còn khả dụng hoặc bạn không có quyền xem.', 'error'); return false; }
+      return true;
+    } catch (error) { addToast(messageFor(error), 'error'); return false; }
   };
-
-  const pushNotificationToPlayers = (recipientIds, type, entityType, entityId, title, content) => {
-    const now = new Date().toISOString();
-    setNotifications((prev) => [
-      ...recipientIds.map((rid) => ({
-        _id: `noti_${Date.now()}_${rid}_${Math.random().toString(36).slice(2, 5)}`,
-        recipientId: rid,
-        type,
-        entityType,
-        entityId,
-        title,
-        content,
-        readAt: null,
-        createdAt: now,
-      })),
-      ...prev,
-    ]);
+  const login = async (email, password) => {
+    try {
+      const { data } = await apiClient.post('/auth/login', { email, password });
+      setAccessToken(data.accessToken);
+      const user = normalizeUser(data.user);
+      setDataError(''); setDataLoading(!user.mustChangePassword); setCurrentUser(user);
+      return { ok: true, user };
+    } catch (error) { return { ok: false, message: messageFor(error) }; }
   };
-
-  // Auth Actions
-  const login = (email, password) => {
-    const found = users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
-    if (!found || password.length < 4) {
-      return { ok: false, message: 'Email hoặc mật khẩu không chính xác.' };
-    }
-    if (found.status === 'LOCKED') {
-      return { ok: false, message: 'Tài khoản đã bị khóa. Liên hệ Admin để hỗ trợ.' };
-    }
-    setCurrentUser(found);
-    addToast(`Chào mừng ${found.fullName} quay trở lại!`, 'success', 'Đăng nhập thành công');
-    return { ok: true, user: found };
-  };
-
-  const logout = () => {
-    setCurrentUser(null);
-    addToast('Đã đăng xuất khỏi phiên làm việc.', 'info');
-  };
-
-  const switchDemoRole = (userId) => {
-    const found = users.find((u) => u._id === userId);
-    if (found) {
-      setCurrentUser(found);
-      addToast(`Đang xem giao diện với vai trò ${found.role}: ${found.fullName}`, 'info', 'Chuyển vai trò');
-    }
-  };
-
-  const changePassword = (currentPassword, newPassword) => {
-    if (!currentUser) return { ok: false, message: 'Chưa đăng nhập' };
-    if (newPassword.length < 10) {
-      return { ok: false, message: 'Mật khẩu mới phải có ít nhất 10 ký tự (NFR-05).' };
-    }
-    if (new TextEncoder().encode(newPassword).length > 72) {
-      return { ok: false, message: 'Mật khẩu không được vượt quá 72 byte UTF-8.' };
-    }
-    if (!currentPassword) {
-      return { ok: false, message: 'Vui lòng nhập mật khẩu hiện tại.' };
-    }
-    const updated = { ...currentUser, mustChangePassword: false, version: currentUser.version + 1 };
-    setUsers((prev) => prev.map((u) => (u._id === currentUser._id ? updated : u)));
-    setCurrentUser(updated);
-    appendAudit('CHANGE_PASSWORD', 'USER', currentUser._id, { mustChangePassword: false });
-    addToast('Mật khẩu đã được cập nhật và các phiên cũ đã được thu hồi.', 'success');
+  const logout = async () => {
+    try { await apiClient.post('/auth/logout'); }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
+    setAccessToken(null); setCurrentUser(null); setDataError(''); setDataLoading(false);
+    setTeam(EMPTY_TEAM); setSeasons([]); setPlayers([]); setHistoricalPlayers([]); setRegistrations([]); setRatings([]); setSuspensions([]); setTactics([]); setMatches([]); setLineups([]); setMatchEvents([]); setPlayerMatchStats([]); setTrainings([]); setAttendances([]); setUsers([]); setNotifications([]); setUnreadNotificationCount(0); setNotificationCursor(undefined); setAuditLogs([]); setSelectedSeasonId('');
     return { ok: true };
   };
-
-  // Player & Registration Actions
-  const createPlayerWithRegistration = (payload) => {
-    if (isSeasonClosed) {
-      addToast('Mùa giải đã đóng, không thể đăng ký mới.', 'error');
-      return { ok: false };
-    }
-    const dupShirt = registrations.find(
-      (r) =>
-        r.seasonId === selectedSeasonId &&
-        r.status === 'ACTIVE' &&
-        Number(r.shirtNumber) === Number(payload.shirtNumber)
-    );
-    if (dupShirt) {
-      return { ok: false, fieldError: { shirtNumber: `Số áo #${payload.shirtNumber} đã được sử dụng trong mùa này.` } };
-    }
-    const newPlayerId = `p_${Date.now()}`;
-    const newPlayer = {
-      _id: newPlayerId,
-      fullName: payload.fullName.trim(),
-      dob: payload.dob,
-      nationality: payload.nationality?.trim() || null,
-      primaryPosition: payload.primaryPosition,
-      secondaryPositions: payload.secondaryPositions || [],
-      heightCm: payload.heightCm ? Number(payload.heightCm) : null,
-      weightKg: payload.weightKg ? Number(payload.weightKg) : null,
-      preferredFoot: payload.preferredFoot,
-      avatarUrl: payload.avatarUrl || null,
-      fitnessStatus: payload.fitnessStatus || 'FIT',
-      archivedAt: null,
-      email: payload.email?.trim().toLowerCase() || null,
-      version: 1,
-    };
-    const newReg = {
-      _id: `reg_${Date.now()}`,
-      teamId: team._id,
-      seasonId: selectedSeasonId,
-      playerId: newPlayerId,
-      shirtNumber: Number(payload.shirtNumber),
-      status: 'ACTIVE',
-      joinedOn: new Date().toISOString().slice(0, 10),
-      leftOn: null,
-    };
-    setPlayers((prev) => [newPlayer, ...prev]);
-    setRegistrations((prev) => [newReg, ...prev]);
-    appendAudit('CREATE_PLAYER', 'PLAYER', newPlayerId, { fullName: newPlayer.fullName, shirtNumber: newReg.shirtNumber });
-    addToast(`Đã thêm cầu thủ ${newPlayer.fullName} (#${newReg.shirtNumber})`, 'success');
-    return { ok: true, playerId: newPlayerId };
+  const changePassword = async (currentPassword, newPassword) => {
+    try {
+      await apiClient.post('/auth/change-password', { currentPassword, newPassword });
+      setAccessToken(null); setCurrentUser(null); setDataLoading(false);
+      addToast('Đã đổi mật khẩu. Vui lòng đăng nhập lại.', 'success');
+      return { ok: true };
+    } catch (error) { return { ok: false, message: messageFor(error) }; }
   };
-
-  const updatePlayer = (playerId, updates, regUpdates) => {
-    if (regUpdates && !isSeasonClosed && regUpdates.shirtNumber != null) {
-      const dupShirt = registrations.find(
-        (r) =>
-          r.seasonId === selectedSeasonId &&
-          r.playerId !== playerId &&
-          r.status === 'ACTIVE' &&
-          Number(r.shirtNumber) === Number(regUpdates.shirtNumber)
-      );
-      if (dupShirt) {
-        return { ok: false, fieldError: { shirtNumber: `Số áo #${regUpdates.shirtNumber} đã được sử dụng trong mùa này.` } };
-      }
-    }
-    setPlayers((prev) =>
-      prev.map((p) => (p._id === playerId ? { ...p, ...updates, version: p.version + 1 } : p))
-    );
-    if (regUpdates && !isSeasonClosed) {
-      setRegistrations((prev) =>
-        prev.map((r) =>
-          r.seasonId === selectedSeasonId && r.playerId === playerId ? { ...r, ...regUpdates } : r
-        )
-      );
-    }
-    appendAudit('UPDATE_PLAYER', 'PLAYER', playerId, updates);
-    addToast('Đã cập nhật hồ sơ cầu thủ.', 'success');
-    return { ok: true };
+  const createPlayerWithRegistration = async (payload) => {
+    try {
+      const { data } = await apiClient.post('/players', { ...payload, shirtNumber: Number(payload.shirtNumber), heightCm: payload.heightCm ? Number(payload.heightCm) : null, weightKg: payload.weightKg ? Number(payload.weightKg) : null, seasonId: selectedSeasonId });
+      setPlayers((previous) => [data.player, ...previous]); setRegistrations((previous) => [data.registration, ...previous]);
+      addToast(`Đã thêm cầu thủ ${data.player.fullName}.`, 'success'); return { ok: true, playerId: data.player._id };
+    } catch (error) { const message = messageFor(error); addToast(message, 'error'); return { ok: false, fieldError: error.response?.data?.error?.code === 'SHIRT_NUMBER_TAKEN' ? { shirtNumber: message } : undefined }; }
   };
-
-  const archivePlayer = (playerId, reason) => {
-    const now = new Date().toISOString();
-    setPlayers((prev) =>
-      prev.map((p) => (p._id === playerId ? { ...p, archivedAt: now, version: p.version + 1 } : p))
-    );
-    setUsers((prev) =>
-      prev.map((u) => (u.playerId === playerId ? { ...u, status: 'LOCKED', version: u.version + 1 } : u))
-    );
-    appendAudit('ARCHIVE_PLAYER', 'PLAYER', playerId, { archivedAt: now }, reason);
-    addToast('Đã lưu trữ hồ sơ cầu thủ và khóa tài khoản liên kết (nếu có).', 'warning');
+  const registerExistingPlayer = async (id, payload) => {
+    try { const { data } = await apiClient.post(`/players/${id}/registrations`, { ...payload, seasonId: selectedSeasonId, shirtNumber: Number(payload.shirtNumber) }); setRegistrations((old) => [...old, data.registration]); addToast('Đã đăng ký cầu thủ vào mùa giải.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  const upsertRating = (playerId, seasonId, scores) => {
-    const now = new Date().toISOString();
-    setRatings((prev) => {
-      const idx = prev.findIndex((r) => r.playerId === playerId && r.seasonId === seasonId);
-      const record = {
-        _id: idx >= 0 ? prev[idx]._id : `rat_${Date.now()}`,
-        playerId,
-        seasonId,
-        ...scores,
-        evaluatedBy: currentUser?._id,
-        evaluatedAt: now,
-      };
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = record;
-        return next;
-      }
-      return [record, ...prev];
-    });
-    appendAudit('UPDATE_PLAYER_RATING', 'PLAYER_RATING', playerId, scores);
-    addToast('Đã lưu đánh giá chỉ số kỹ thuật 1–99.', 'success');
+  const createMatch = async (payload, conflictReason = null) => {
+    try {
+      const { data } = await apiClient.post('/matches', { ...payload, seasonId: selectedSeasonId, conflictReason });
+      setMatches((previous) => [data.match, ...previous]); addToast('Đã tạo lịch trận.', 'success'); return { ok: true, match: data.match };
+    } catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  // Lineup Actions
-  const saveLineup = (matchId, lineupData, publish = false) => {
-    const now = new Date().toISOString();
-    setLineups((prev) => {
-      const idx = prev.findIndex((l) => l.matchId === matchId);
-      const nextItem = {
-        _id: idx >= 0 ? prev[idx]._id : `lu_${Date.now()}`,
-        matchId,
-        ...lineupData,
-        status: publish ? 'PUBLISHED' : lineupData.status || 'DRAFT',
-        publishedAt: publish ? now : idx >= 0 ? prev[idx].publishedAt : null,
-        eligibilityCheckedAt: now,
-        version: idx >= 0 ? prev[idx].version + 1 : 1,
-      };
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = nextItem;
-        return copy;
-      }
-      return [...prev, nextItem];
-    });
-
-    if (publish) {
-      const match = matches.find((m) => m._id === matchId);
-      const participantUserIds = users
-        .filter((u) => u.role === 'PLAYER' && u.status === 'ACTIVE')
-        .map((u) => u._id);
-      pushNotificationToPlayers(
-        participantUserIds,
-        'LINEUP_PUBLISHED',
-        'MATCH',
-        matchId,
-        `Đội hình trận gặp ${match?.opponent || ''} đã công bố`,
-        `Sơ đồ ${lineupData.formation} với ${lineupData.starters.length} cầu thủ đá chính.`
-      );
-      appendAudit('PUBLISH_LINEUP', 'LINEUP', matchId, { formation: lineupData.formation });
-      addToast('Đã công bố đội hình thi đấu và gửi thông báo.', 'success');
-    } else {
-      addToast('Đã lưu bản nháp đội hình.', 'success');
-    }
+  const publishMatch = async (id) => {
+    try {
+      const { data } = await apiClient.post(`/matches/${id}/publish`);
+      setMatches((previous) => previous.map((m) => m._id === id ? data.match : m)); addToast('Đã công bố lịch thi đấu.', 'success'); return { ok: true };
+    } catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  const saveTacticTemplate = (template) => {
-    const newTac = {
-      _id: `tac_${Date.now()}`,
-      teamId: team._id,
-      createdBy: currentUser?._id,
-      ...template,
-    };
-    setTactics((prev) => [...prev, newTac]);
-    addToast(`Đã lưu mẫu chiến thuật "${newTac.name}".`, 'success');
-    return newTac;
+  const saveLineup = async (matchId, lineupData, publish = false) => {
+    try {
+      const { data } = await apiClient.put(`/matches/${matchId}/lineup`, { ...lineupData, publish });
+      setLineups((previous) => [...previous.filter((l) => l.matchId !== matchId), data.lineup]);
+      addToast(publish ? 'Đã công bố đội hình.' : 'Đã lưu đội hình.', 'success'); return { ok: true, lineup: data.lineup };
+    } catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  // Match Actions
-  const createMatch = (payload, conflictReason = null) => {
-    const newMatch = {
-      _id: `m_${Date.now()}`,
-      teamId: team._id,
-      seasonId: selectedSeasonId,
-      ...payload,
-      status: 'SCHEDULED',
-      publicationState: 'DRAFT',
-      publishedAt: null,
-      resultState: 'DRAFT',
-      scoreFor: null,
-      scoreAgainst: null,
-      actualDurationSeconds: null,
-      confirmedAt: null,
-      confirmedBy: null,
-      version: 1,
-    };
-    setMatches((prev) => [newMatch, ...prev]);
-    appendAudit('CREATE_MATCH', 'MATCH', newMatch._id, { opponent: newMatch.opponent }, conflictReason);
-    addToast(`Đã tạo lịch trận gặp ${newMatch.opponent} (Nháp).`, 'success');
-    return newMatch;
+  const markNotificationRead = async (id) => {
+    try { const { data } = await apiClient.patch(`/notifications/${id}/read`); if (notifications.some((n) => n._id === id && !n.readAt)) setUnreadNotificationCount((count) => Math.max(0, count - 1)); setNotifications((prev) => prev.map((n) => n._id === id ? data.notification : n)); }
+    catch (error) { addToast(messageFor(error), 'error'); }
   };
-
-  const publishMatch = (matchId) => {
-    const now = new Date().toISOString();
-    let targetMatch = null;
-    setMatches((prev) =>
-      prev.map((m) => {
-        if (m._id === matchId) {
-          targetMatch = { ...m, publicationState: 'PUBLISHED', publishedAt: now, version: m.version + 1 };
-          return targetMatch;
-        }
-        return m;
-      })
-    );
-    const activePlayerUsers = users.filter((u) => u.role === 'PLAYER' && u.status === 'ACTIVE').map((u) => u._id);
-    pushNotificationToPlayers(
-      activePlayerUsers,
-      'MATCH_PUBLISHED',
-      'MATCH',
-      matchId,
-      `Công bố lịch đấu: gặp ${targetMatch?.opponent || ''}`,
-      'Xem chi tiết thời gian, địa điểm trong mục Trận đấu.'
-    );
-    appendAudit('PUBLISH_MATCH', 'MATCH', matchId, { publicationState: 'PUBLISHED' });
-    addToast('Đã công bố lịch thi đấu.', 'success');
+  const markAllNotificationsRead = async () => {
+    try { await apiClient.patch('/notifications/read-all'); const { data } = await apiClient.get('/notifications'); setNotifications((old) => old.map((n) => n.readAt ? n : { ...n, readAt: new Date().toISOString() })); setUnreadNotificationCount(data.unreadCount); addToast('Đã đánh dấu thông báo đã đọc.', 'success'); }
+    catch (error) { addToast(messageFor(error), 'error'); }
   };
-
-  const transitionMatchStatus = (matchId, nextStatus, reason = null, extra = {}) => {
-    setMatches((prev) =>
-      prev.map((m) => {
-        if (m._id !== matchId) return m;
-        return { ...m, status: nextStatus, ...extra, version: m.version + 1 };
-      })
-    );
-    if (nextStatus === 'IN_PROGRESS') {
-      setLineups((prev) =>
-        prev.map((l) => (l.matchId === matchId ? { ...l, lockedAt: new Date().toISOString() } : l))
-      );
-    }
-    appendAudit('MATCH_STATUS_TRANSITION', 'MATCH', matchId, { status: nextStatus }, reason);
-    addToast(`Đã chuyển trạng thái trận đấu sang ${nextStatus}.`, 'success');
+  const loadMoreNotifications = async () => {
+    if (!notificationCursor || loadingNotifications) return;
+    setLoadingNotifications(true);
+    try { const { data } = await apiClient.get('/notifications', { params: { before: notificationCursor } }); setNotifications((old) => [...old, ...data.notifications.filter((n) => !old.some((item) => item._id === n._id))]); setNotificationCursor(data.nextCursor); setUnreadNotificationCount(data.unreadCount); }
+    catch (error) { addToast(messageFor(error), 'error'); } finally { setLoadingNotifications(false); }
   };
-
-  const saveMatchResult = (matchId, { scoreFor, scoreAgainst, actualDurationSeconds, events, stats }, confirm = false) => {
-    const now = new Date().toISOString();
-    setMatchEvents((prev) => [...prev.filter((e) => e.matchId !== matchId), ...events]);
-    setPlayerMatchStats((prev) => [...prev.filter((s) => s.matchId !== matchId), ...stats]);
-    setMatches((prev) =>
-      prev.map((m) => {
-        if (m._id !== matchId) return m;
-        return {
-          ...m,
-          scoreFor: Number(scoreFor),
-          scoreAgainst: Number(scoreAgainst),
-          actualDurationSeconds: Number(actualDurationSeconds),
-          resultState: confirm ? 'CONFIRMED' : 'DRAFT',
-          confirmedAt: confirm ? now : null,
-          confirmedBy: confirm ? currentUser?._id : null,
-          version: m.version + 1,
-        };
-      })
-    );
-    appendAudit(
-      confirm ? 'CONFIRM_MATCH_RESULT' : 'SAVE_MATCH_RESULT_DRAFT',
-      'MATCH',
-      matchId,
-      { score: `${scoreFor}-${scoreAgainst}`, resultState: confirm ? 'CONFIRMED' : 'DRAFT' }
-    );
-    addToast(
-      confirm ? 'Đã xác nhận kết quả trận đấu và cập nhật thống kê mùa!' : 'Đã lưu nháp kết quả trận đấu.',
-      'success'
-    );
+  const updatePlayer = async (id, profile, registration = null, profileRevision) => {
+    try { const { data } = await apiClient.put(`/players/${id}`, { seasonId: selectedSeasonId, profile, registration, profileRevision }); setPlayers((old) => old.map((p) => p._id === id ? data.player : p)); if (data.registration) setRegistrations((old) => old.map((r) => r._id === data.registration._id ? data.registration : r)); addToast('Đã cập nhật hồ sơ.', 'success'); return { ok: true }; }
+    catch (error) { const message = messageFor(error); addToast(message, 'error'); return { ok: false, fieldError: error.response?.data?.error?.code === 'SHIRT_NUMBER_TAKEN' ? { shirtNumber: message } : undefined }; }
   };
-
-  const reopenMatchResult = (matchId, reason) => {
-    setMatches((prev) =>
-      prev.map((m) =>
-        m._id === matchId
-          ? { ...m, resultState: 'DRAFT', confirmedAt: null, confirmedBy: null, version: m.version + 1 }
-          : m
-      )
-    );
-    appendAudit('REOPEN_MATCH_RESULT', 'MATCH', matchId, { resultState: 'CONFIRMED -> DRAFT' }, reason);
-    addToast('Đã mở lại kết quả để điều chỉnh. Trận này tạm loại khỏi thống kê.', 'warning');
+  const uploadPlayerAvatar = async (id, file) => {
+    try { const form = new FormData(); form.append('avatar', file); const { data } = await apiClient.post(`/players/${id}/avatar`, form, { headers: { 'Content-Type': undefined } }); setPlayers((old) => old.map((p) => p._id === id ? data.player : p)); addToast('Đã cập nhật ảnh cầu thủ.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  // Training & Attendance Actions
-  const createTraining = (payload, conflictReason = null) => {
-    const newSession = {
-      _id: `tr_${Date.now()}`,
-      seasonId: selectedSeasonId,
-      ...payload,
-      status: 'DRAFT',
-      attendanceState: 'OPEN',
-      version: 1,
-    };
-    setTrainings((prev) => [newSession, ...prev]);
-    appendAudit('CREATE_TRAINING', 'TRAINING_SESSION', newSession._id, { title: newSession.title }, conflictReason);
-    addToast('Đã tạo buổi tập mới (Nháp).', 'success');
-    return newSession;
+  const archivePlayer = async (id, reason) => {
+    try { const { data } = await apiClient.post(`/players/${id}/archive`, { reason }); setPlayers((old) => old.map((p) => p._id === id ? data.player : p)); addToast('Đã lưu trữ cầu thủ.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  const transitionTrainingStatus = (sessionId, nextStatus, reason = null) => {
-    let target = null;
-    setTrainings((prev) =>
-      prev.map((t) => {
-        if (t._id === sessionId) {
-          target = { ...t, status: nextStatus, version: t.version + 1 };
-          return target;
-        }
-        return t;
-      })
-    );
-    if (nextStatus === 'PUBLISHED' || (nextStatus === 'CANCELLED' && target)) {
-      const invitedUsers = users
-        .filter((u) => u.role === 'PLAYER' && target?.participantIds.includes(u.playerId))
-        .map((u) => u._id);
-      if (invitedUsers.length > 0) {
-        pushNotificationToPlayers(
-          invitedUsers,
-          nextStatus === 'PUBLISHED' ? 'TRAINING_PUBLISHED' : 'TRAINING_CANCELLED',
-          'TRAINING',
-          sessionId,
-          nextStatus === 'PUBLISHED' ? `Lịch tập mới: ${target.title}` : `Hủy buổi tập: ${target.title}`,
-          reason || `Địa điểm: ${target.venue}`
-        );
-      }
-    }
-    appendAudit('TRAINING_STATUS_TRANSITION', 'TRAINING_SESSION', sessionId, { status: nextStatus }, reason);
-    addToast(`Đã cập nhật trạng thái buổi tập: ${nextStatus}.`, 'success');
+  const upsertRating = async (id, seasonId, ratings, editRevision) => {
+    try { const { data } = await apiClient.put(`/players/${id}/ratings`, { seasonId, ratings, editRevision }); setRatings((old) => [...old.filter((r) => !(r.playerId === id && r.seasonId === seasonId)), data.rating]); addToast('Đã cập nhật chỉ số.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  const saveAttendances = (sessionId, recordsByPlayerId) => {
-    setAttendances((prev) => {
-      const others = prev.filter((a) => a.trainingSessionId !== sessionId);
-      const updated = Object.entries(recordsByPlayerId).map(([playerId, val]) => ({
-        _id: `att_${sessionId}_${playerId}`,
-        trainingSessionId: sessionId,
-        playerId,
-        status: val.status,
-        note: val.note || null,
-        markedBy: currentUser?._id,
-      }));
-      return [...others, ...updated];
-    });
-    addToast('Đã lưu danh sách điểm danh.', 'success');
+  const saveTacticTemplate = async (payload) => {
+    try { const { data } = await apiClient.post('/tactics', payload); setTactics((old) => [...old, data.tactic]); addToast('Đã lưu mẫu chiến thuật.', 'success'); return data.tactic; }
+    catch (error) { addToast(messageFor(error), 'error'); return null; }
   };
-
-  const finalizeAttendance = (sessionId) => {
-    setTrainings((prev) =>
-      prev.map((t) => (t._id === sessionId ? { ...t, attendanceState: 'FINALIZED', version: t.version + 1 } : t))
-    );
-    appendAudit('FINALIZE_ATTENDANCE', 'TRAINING_SESSION', sessionId, { attendanceState: 'FINALIZED' });
-    addToast('Đã chốt điểm danh buổi tập!', 'success');
+  const updateTacticTemplate = async (id, payload) => {
+    try { const { data } = await apiClient.patch(`/tactics/${id}`, payload); setTactics((old) => old.map((t) => t._id === id ? data.tactic : t)); addToast('Đã cập nhật mẫu chiến thuật.', 'success'); return data.tactic; }
+    catch (error) { addToast(messageFor(error), 'error'); return null; }
   };
-
-  const reopenAttendance = (sessionId, reason) => {
-    setTrainings((prev) =>
-      prev.map((t) => (t._id === sessionId ? { ...t, attendanceState: 'OPEN', version: t.version + 1 } : t))
-    );
-    appendAudit('REOPEN_ATTENDANCE', 'TRAINING_SESSION', sessionId, { attendanceState: 'FINALIZED -> OPEN' }, reason);
-    addToast('Đã mở lại điểm danh để chỉnh sửa.', 'warning');
+  const deleteTacticTemplate = async (id, editRevision) => {
+    try { await apiClient.delete(`/tactics/${id}`, { data: { editRevision } }); setTactics((old) => old.filter((t) => t._id !== id)); addToast('Đã xóa mẫu chiến thuật.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  // Notifications
-  const markNotificationRead = (id) => {
-    const now = new Date().toISOString();
-    setNotifications((prev) => prev.map((n) => (n._id === id ? { ...n, readAt: n.readAt || now } : n)));
+  const createTraining = async (payload, conflictReason) => {
+    try { const { data } = await apiClient.post('/trainings', { ...payload, seasonId: selectedSeasonId, conflictReason }); setTrainings((old) => [data.training, ...old]); addToast('Đã tạo buổi tập.', 'success'); return data.training; }
+    catch (error) { addToast(messageFor(error), 'error'); return null; }
   };
-
-  const markAllNotificationsRead = () => {
-    const now = new Date().toISOString();
-    setNotifications((prev) =>
-      prev.map((n) => (n.recipientId === currentUser?._id && !n.readAt ? { ...n, readAt: now } : n))
-    );
-    addToast('Đã đánh dấu tất cả thông báo là đã đọc.', 'success');
+  const updateTraining = async (id, payload) => {
+    try { const { data } = await apiClient.put(`/trainings/${id}`, payload); setTrainings((old) => old.map((t) => t._id === id ? data.training : t)); addToast('Đã cập nhật buổi tập.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  // Admin Actions
-  const updateTeam = (updates) => {
-    setTeam((prev) => ({ ...prev, ...updates, version: prev.version + 1 }));
-    appendAudit('UPDATE_TEAM', 'TEAM', team._id, updates);
-    addToast('Đã cập nhật thông tin đội bóng.', 'success');
+  const rescheduleMatch = async (id, payload) => {
+    try { const { data } = await apiClient.put(`/matches/${id}/schedule`, payload); setMatches((old) => old.map((m) => m._id === id ? data.match : m)); addToast('Đã đổi lịch trận.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  const createSeason = (payload) => {
-    const newSeason = {
-      _id: `season_${Date.now()}`,
-      teamId: team._id,
-      ...payload,
-      status: 'PLANNED',
-      version: 1,
-    };
-    setSeasons((prev) => [newSeason, ...prev]);
-    appendAudit('CREATE_SEASON', 'SEASON', newSeason._id, { name: newSeason.name });
-    addToast(`Đã tạo mùa giải ${newSeason.name}.`, 'success');
+  const transitionTrainingStatus = async (id, status, reason) => {
+    try { const { data } = await apiClient.post(`/trainings/${id}/status`, { status, reason }); setTrainings((old) => old.map((t) => t._id === id ? data.training : t)); addToast('Đã cập nhật buổi tập.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  const activateSeason = (seasonId) => {
-    const activeExists = seasons.find((s) => s.status === 'ACTIVE' && s._id !== seasonId);
-    if (activeExists) {
-      addToast(`Không thể kích hoạt vì "${activeExists.name}" đang ACTIVE. Hãy đóng mùa cũ trước.`, 'error');
-      return;
-    }
-    setSeasons((prev) => prev.map((s) => (s._id === seasonId ? { ...s, status: 'ACTIVE', version: s.version + 1 } : s)));
-    appendAudit('ACTIVATE_SEASON', 'SEASON', seasonId, { status: 'ACTIVE' });
-    addToast('Đã kích hoạt mùa giải.', 'success');
+  const saveAttendances = async (id, attendance, finalize = false, attendanceVersion) => {
+    try { const { data } = await apiClient.put(`/trainings/${id}/attendance`, { attendance, finalize, attendanceVersion }); setTrainings((old) => old.map((t) => t._id === id ? data.training : t)); setAttendances((old) => [...old.filter((a) => a.trainingSessionId !== id), ...data.attendances]); addToast(finalize ? 'Đã chốt điểm danh.' : 'Đã lưu điểm danh.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  const closeSeason = (seasonId) => {
-    // Check FR-T04 conditions
-    const badMatch = matches.find(
-      (m) =>
-        m.seasonId === seasonId &&
-        ((m.status !== 'COMPLETED' && m.status !== 'CANCELLED') ||
-          (m.status === 'COMPLETED' && m.resultState !== 'CONFIRMED'))
-    );
-    if (badMatch) {
-      addToast(`Chưa thể đóng mùa: Trận gặp ${badMatch.opponent} chưa hoàn tất hoặc chưa xác nhận kết quả.`, 'error');
-      return false;
-    }
-    const badTraining = trainings.find(
-      (t) =>
-        t.seasonId === seasonId &&
-        ((t.status !== 'COMPLETED' && t.status !== 'CANCELLED') ||
-          (t.status === 'COMPLETED' && t.attendanceState !== 'FINALIZED'))
-    );
-    if (badTraining) {
-      addToast(`Chưa thể đóng mùa: Buổi tập "${badTraining.title}" chưa chốt điểm danh.`, 'error');
-      return false;
-    }
-    setSeasons((prev) => prev.map((s) => (s._id === seasonId ? { ...s, status: 'CLOSED', version: s.version + 1 } : s)));
-    appendAudit('CLOSE_SEASON', 'SEASON', seasonId, { status: 'CLOSED' });
-    addToast('Đã đóng mùa giải thành công.', 'success');
-    return true;
+  const finalizeAttendance = (id, attendance, version) => saveAttendances(id, attendance, true, version);
+  const reopenAttendance = async (id, reason) => {
+    try { const { data } = await apiClient.post(`/trainings/${id}/attendance/reopen`, { reason }); setTrainings((old) => old.map((t) => t._id === id ? data.training : t)); addToast('Đã mở lại điểm danh.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  const reopenSeason = (seasonId, reason) => {
-    const activeExists = seasons.find((s) => s.status === 'ACTIVE' && s._id !== seasonId);
-    if (activeExists) {
-      addToast(`Không thể mở lại khi "${activeExists.name}" đang ACTIVE.`, 'error');
-      return false;
-    }
-    setSeasons((prev) => prev.map((s) => (s._id === seasonId ? { ...s, status: 'ACTIVE', version: s.version + 1 } : s)));
-    appendAudit('REOPEN_SEASON', 'SEASON', seasonId, { status: 'CLOSED -> ACTIVE' }, reason);
-    addToast('Đã mở lại mùa giải.', 'warning');
-    return true;
+  const transitionMatchStatus = async (id, status, reason) => {
+    try { const { data } = await apiClient.post(`/matches/${id}/status`, { status, reason }); setMatches((old) => old.map((m) => m._id === id ? data.match : m)); addToast('Đã cập nhật trận đấu.', 'success'); return { ok: true }; } catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  const createUser = (payload) => {
-    if (users.some((u) => u.email.toLowerCase() === payload.email.trim().toLowerCase())) {
-      addToast('Email đã tồn tại trong hệ thống.', 'error');
-      return false;
-    }
-    const newUser = {
-      _id: `u_${Date.now()}`,
-      email: payload.email.trim().toLowerCase(),
-      fullName: payload.fullName.trim(),
-      role: payload.role,
-      playerId: payload.role === 'PLAYER' ? payload.playerId : null,
-      status: 'ACTIVE',
-      mustChangePassword: true,
-      version: 1,
-    };
-    setUsers((prev) => [newUser, ...prev]);
-    appendAudit('CREATE_USER', 'USER', newUser._id, { email: newUser.email, role: newUser.role });
-    addToast(`Đã tạo tài khoản ${newUser.email} (Mật khẩu tạm thời yêu cầu đổi khi đăng nhập).`, 'success');
-    return true;
+  const saveMatchResult = async (id, payload, confirm) => {
+    try { const { data } = await apiClient.put(`/matches/${id}/result`, { ...payload, confirm }); setMatches((old) => old.map((m) => m._id === id ? data.match : m)); setMatchEvents((old) => [...old.filter((e) => e.matchId !== id), ...data.events]); setPlayerMatchStats((old) => [...old.filter((s) => s.matchId !== id), ...data.stats]); addToast(confirm ? 'Đã xác nhận kết quả.' : 'Đã lưu nháp kết quả.', 'success'); return { ok: true, ...data }; } catch (error) { addToast(messageFor(error), 'error'); return { ok: false, conflict: error.response?.data?.error?.code === 'RESULT_VERSION_CONFLICT' }; }
   };
-
-  const toggleUserLock = (userId) => {
-    const target = users.find((u) => u._id === userId);
-    if (!target) return;
-    if (target.role === 'ADMIN' && target.status === 'ACTIVE') {
-      const activeAdmins = users.filter((u) => u.role === 'ADMIN' && u.status === 'ACTIVE');
-      if (activeAdmins.length <= 1) {
-        addToast('Không thể khóa Admin hoạt động cuối cùng của hệ thống (Mục 2.2).', 'error');
-        return;
-      }
-    }
-    const nextStatus = target.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE';
-    setUsers((prev) => prev.map((u) => (u._id === userId ? { ...u, status: nextStatus, version: u.version + 1 } : u)));
-    appendAudit('TOGGLE_USER_STATUS', 'USER', userId, { status: nextStatus });
-    addToast(`Tài khoản ${target.email} đã chuyển sang ${nextStatus}.`, 'warning');
+  const reopenMatchResult = async (id, reason) => {
+    try { const { data } = await apiClient.post(`/matches/${id}/result/reopen`, { reason }); setMatches((old) => old.map((m) => m._id === id ? data.match : m)); addToast('Đã mở lại kết quả.', 'success'); return { ok: true, match: data.match }; } catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
-
-  const createSuspension = (payload) => {
-    const newSusp = {
-      _id: `susp_${Date.now()}`,
-      seasonId: selectedSeasonId,
-      ...payload,
-      status: 'ACTIVE',
-    };
-    setSuspensions((prev) => [newSusp, ...prev]);
-    appendAudit('CREATE_SUSPENSION', 'SUSPENSION', newSusp._id, payload, payload.reason);
-    addToast('Đã ghi nhận án treo giò.', 'success');
+  const createUser = async (payload) => {
+    try { const { data } = await apiClient.post('/admin/users', payload); setUsers((old) => [...old, normalizeUser(data.user)]); addToast('Đã tạo tài khoản.', 'success'); return data; }
+    catch (error) { addToast(messageFor(error), 'error'); return null; }
   };
-
-  const revokeSuspension = (suspId, reason) => {
-    setSuspensions((prev) => prev.map((s) => (s._id === suspId ? { ...s, status: 'REVOKED' } : s)));
-    appendAudit('REVOKE_SUSPENSION', 'SUSPENSION', suspId, { status: 'REVOKED' }, reason);
-    addToast('Đã thu hồi án treo giò.', 'info');
+  const updateUserAccess = async (id, payload) => {
+    try { const { data } = await apiClient.put(`/admin/users/${id}/access`, payload); setUsers((old) => old.map((u) => u._id === id ? normalizeUser(data.user) : u)); addToast('Đã cập nhật quyền tài khoản.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
+  };
+  const resetUserPassword = async (id) => {
+    try { const { data } = await apiClient.post(`/admin/users/${id}/reset-password`); setUsers((old) => old.map((u) => u._id === id ? normalizeUser(data.user) : u)); addToast('Đã đặt lại mật khẩu.', 'success'); return data; }
+    catch (error) { addToast(messageFor(error), 'error'); return null; }
+  };
+  const uploadTeamLogo = async (file) => {
+    try { const form = new FormData(); form.append('logo', file); const { data } = await apiClient.post('/admin/team/logo', form, { headers: { 'Content-Type': undefined } }); setTeam(data.team); addToast('Đã cập nhật logo đội bóng.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
+  };
+  const toggleUserLock = async (id) => {
+    try { const { data } = await apiClient.post(`/admin/users/${id}/toggle-lock`); setUsers((old) => old.map((u) => u._id === id ? normalizeUser(data.user) : u)); addToast('Đã cập nhật tài khoản.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
+  };
+  const deleteUser = async (id) => {
+    try { await apiClient.delete(`/admin/users/${id}`); setUsers((old) => old.filter((user) => user._id !== id)); addToast('Đã xóa tài khoản.', 'success'); return { ok: true }; }
+    catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
+  };
+  const updateTeam = async (payload) => {
+    try { const { data } = await apiClient.put('/admin/team', payload); setTeam(data.team); addToast('Đã cập nhật đội bóng.', 'success'); return { ok: true, team: data.team }; } catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
+  };
+  const createSeason = async (payload) => {
+    try { const { data } = await apiClient.post('/admin/seasons', payload); setSeasons((old) => [...old, data.season]); addToast('Đã tạo mùa giải.', 'success'); return { ok: true }; } catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
+  };
+  const setSeasonStatus = async (id, action, reason) => {
+    try { const { data } = await apiClient.post(`/admin/seasons/${id}/status`, { action, reason }); setSeasons((old) => old.map((s) => s._id === id ? data.season : s)); addToast('Đã cập nhật mùa giải.', 'success'); return { ok: true }; } catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
+  };
+  const activateSeason = (id) => setSeasonStatus(id, 'activate');
+  const closeSeason = (id) => setSeasonStatus(id, 'close');
+  const reopenSeason = (id, reason) => setSeasonStatus(id, 'reopen', reason);
+  const createSuspension = async (payload) => {
+    try { const { data } = await apiClient.post('/admin/suspensions', { ...payload, seasonId: selectedSeasonId }); setSuspensions((old) => [...old, data.suspension]); addToast('Đã lưu án treo giò.', 'success'); return { ok: true }; } catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
+  };
+  const revokeSuspension = async (id, reason) => {
+    try { const { data } = await apiClient.post(`/admin/suspensions/${id}/revoke`, { reason }); setSuspensions((old) => old.map((s) => s._id === id ? data.suspension : s)); addToast('Đã thu hồi án treo giò.', 'success'); return { ok: true }; } catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
 
   // Computed Season Stats helper (Section 5.3)
@@ -660,6 +322,7 @@ export function PitchProProvider({ children }) {
           directRedCards: 0,
           secondYellowCards: 0,
           minutesPlayed: 0,
+          minuteMatchCount: 0,
           passesCompleted: 0,
           passesAttempted: 0,
           passMatchCount: 0,
@@ -668,18 +331,23 @@ export function PitchProProvider({ children }) {
       return playerStatsMap[pid];
     };
 
+    const recordedAppearances = new Set();
     playerMatchStats.forEach((s) => {
       if (!confirmedIds.has(s.matchId)) return;
+      recordedAppearances.add(`${s.matchId}:${s.playerId}`);
       const st = ensurePlayerStat(s.playerId);
       if (s.played) st.appearances += 1;
       if (s.started) st.starts += 1;
-      st.minutesPlayed += s.minutesPlayed || 0;
+      if (s.minutesPlayed != null) { st.minutesPlayed += s.minutesPlayed; st.minuteMatchCount += 1; }
       if (s.passesAttempted != null && s.passesCompleted != null) {
         st.passesCompleted += s.passesCompleted;
         st.passesAttempted += s.passesAttempted;
         st.passMatchCount += 1;
       }
     });
+
+    // Older confirmed matches may not have a stats row for every participant.
+    missingLineupAppearances(lineups, matchEvents, confirmedIds, recordedAppearances).forEach(({ playerId, started }) => { const stats = ensurePlayerStat(playerId); stats.appearances += 1; if (started) stats.starts += 1; });
 
     matchEvents.forEach((ev) => {
       if (!confirmedIds.has(ev.matchId) || ev.side !== 'TEAM') return;
@@ -726,7 +394,7 @@ export function PitchProProvider({ children }) {
       attPresentLate,
       attTotalDenom,
     };
-  }, [matches, selectedSeasonId, playerMatchStats, matchEvents, trainings, attendances]);
+  }, [matches, selectedSeasonId, playerMatchStats, matchEvents, lineups, trainings, attendances]);
 
   const value = {
     team,
@@ -736,6 +404,7 @@ export function PitchProProvider({ children }) {
     setSelectedSeasonId,
     isSeasonClosed,
     players,
+    historicalPlayers,
     registrations,
     ratings,
     suspensions,
@@ -748,8 +417,17 @@ export function PitchProProvider({ children }) {
     attendances,
     users,
     notifications,
+    unreadNotificationCount,
+    notificationCursor,
+    loadingNotifications,
+    loadMoreNotifications,
     auditLogs,
     currentUser,
+    authLoading,
+    dataLoading,
+    dataError,
+    reloadData,
+    refreshNotificationTarget,
     isAdmin,
     isManager,
     isPlayer,
@@ -758,20 +436,25 @@ export function PitchProProvider({ children }) {
     // Actions
     login,
     logout,
-    switchDemoRole,
     changePassword,
     createPlayerWithRegistration,
+    registerExistingPlayer,
     updatePlayer,
+    uploadPlayerAvatar,
     archivePlayer,
     upsertRating,
     saveLineup,
     saveTacticTemplate,
+    updateTacticTemplate,
+    deleteTacticTemplate,
     createMatch,
     publishMatch,
+    rescheduleMatch,
     transitionMatchStatus,
     saveMatchResult,
     reopenMatchResult,
     createTraining,
+    updateTraining,
     transitionTrainingStatus,
     saveAttendances,
     finalizeAttendance,
@@ -784,7 +467,11 @@ export function PitchProProvider({ children }) {
     closeSeason,
     reopenSeason,
     createUser,
+    updateUserAccess,
+    resetUserPassword,
+    uploadTeamLogo,
     toggleUserLock,
+    deleteUser,
     createSuspension,
     revokeSuspension,
   };

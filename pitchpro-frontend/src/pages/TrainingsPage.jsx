@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Plus,
   Dumbbell,
@@ -12,6 +13,8 @@ import {
   Users,
 } from 'lucide-react';
 import { usePitchPro, useToast } from '../context/contexts';
+import { useActionFeedback } from '../hooks/useActionFeedback';
+import { AnimatedNumber } from '../components/ui/AnimatedNumber';
 import { Button } from '../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import { Badge, ShirtBadge } from '../components/ui/Badge';
@@ -25,6 +28,7 @@ import {
   formatPercent,
   formatTime24,
   hasTimeOverlap,
+  dateTimeInZone,
 } from '../utils/format';
 
 export function TrainingsPage() {
@@ -42,15 +46,19 @@ export function TrainingsPage() {
     isPlayer,
     currentUser,
     createTraining,
+    updateTraining,
     transitionTrainingStatus,
     saveAttendances,
     finalizeAttendance,
     reopenAttendance,
   } = usePitchPro();
   const { addToast } = useToast();
+  const { feedback: attendanceFeedback, run: runAttendance, pending: attendancePending } = useActionFeedback();
 
-  const [selectedId, setSelectedId] = useState(null);
+  const [searchParams] = useSearchParams();
+  const [selectedId, setSelectedId] = useState(() => searchParams.get('session'));
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingId, setEditingId] = useState(null);
   const [reopenDialog, setReopenDialog] = useState({ open: false, reason: '' });
   const [cancelDialog, setCancelDialog] = useState({ open: false, reason: '' });
 
@@ -85,6 +93,7 @@ export function TrainingsPage() {
 
   // Local draft attendance map for activeSession
   const [localAttendance, setLocalAttendance] = useState({});
+  const [draftVersions, setDraftVersions] = useState({});
 
   const sessionAttendanceMap = useMemo(() => {
     if (!activeSession) return {};
@@ -104,6 +113,7 @@ export function TrainingsPage() {
 
   const setPlayerAttendance = (pid, field, value) => {
     if (!activeSession) return;
+    setDraftVersions((old) => Object.hasOwn(old, activeSession._id) ? old : { ...old, [activeSession._id]: activeSession.attendanceVersion ?? 0 });
     const key = `${activeSession._id}_${pid}`;
     const prev = sessionAttendanceMap[pid] || { status: 'UNMARKED', note: '' };
     setLocalAttendance((curr) => ({
@@ -112,12 +122,13 @@ export function TrainingsPage() {
     }));
   };
 
-  const handleSaveAttendance = () => {
+  const handleSaveAttendance = async () => {
     if (!activeSession) return;
-    saveAttendances(activeSession._id, sessionAttendanceMap);
+    const result = await runAttendance('save', () => saveAttendances(activeSession._id, sessionAttendanceMap, false, draftVersions[activeSession._id] ?? activeSession.attendanceVersion ?? 0));
+    if (result.ok) { setLocalAttendance((old) => Object.fromEntries(Object.entries(old).filter(([key]) => !key.startsWith(`${activeSession._id}_`)))); setDraftVersions((old) => { const next = { ...old }; delete next[activeSession._id]; return next; }); }
   };
 
-  const handleFinalize = () => {
+  const handleFinalize = async () => {
     if (!activeSession) return;
     const unmarked = Object.values(sessionAttendanceMap).filter((v) => v.status === 'UNMARKED');
     if (unmarked.length > 0) {
@@ -127,8 +138,8 @@ export function TrainingsPage() {
       );
       return;
     }
-    saveAttendances(activeSession._id, sessionAttendanceMap);
-    finalizeAttendance(activeSession._id);
+    const result = await runAttendance('finalize', () => finalizeAttendance(activeSession._id, sessionAttendanceMap, draftVersions[activeSession._id] ?? activeSession.attendanceVersion ?? 0));
+    if (result.ok) { setLocalAttendance((old) => Object.fromEntries(Object.entries(old).filter(([key]) => !key.startsWith(`${activeSession._id}_`)))); setDraftVersions((old) => { const next = { ...old }; delete next[activeSession._id]; return next; }); }
   };
 
   // Create form
@@ -144,8 +155,8 @@ export function TrainingsPage() {
   const [conflictReason, setConflictReason] = useState('');
 
   const createConflicts = useMemo(() => {
-    const start = new Date(`${form.date}T${form.startTime}:00+07:00`);
-    const end = new Date(`${form.date}T${form.endTime}:00+07:00`);
+    const start = dateTimeInZone(form.date, form.startTime, team.timezone);
+    const end = dateTimeInZone(form.date, form.endTime, team.timezone);
     if (Number.isNaN(start.getTime()) || end <= start) return [];
     const list = [];
     matches.forEach((m) => {
@@ -156,23 +167,24 @@ export function TrainingsPage() {
       }
     });
     trainings.forEach((t) => {
+      if (t._id === editingId) return;
       if (t.status === 'CANCELLED') return;
       if (hasTimeOverlap(start, end, t.startsAt, t.endsAt)) {
         list.push(`Trùng buổi tập "${t.title}"`);
       }
     });
     return list;
-  }, [form.date, form.startTime, form.endTime, matches, trainings]);
+  }, [form.date, form.startTime, form.endTime, matches, trainings, editingId, team.timezone]);
 
-  const handleCreateSubmit = (e) => {
+  const handleCreateSubmit = async (e) => {
     e.preventDefault();
     if (!form.title.trim() || !form.venue.trim()) {
       addToast('Vui lòng nhập tiêu đề và địa điểm buổi tập.', 'error');
       return;
     }
-    const start = new Date(`${form.date}T${form.startTime}:00+07:00`);
-    const end = new Date(`${form.date}T${form.endTime}:00+07:00`);
-    if (end <= start) {
+    const start = dateTimeInZone(form.date, form.startTime, team.timezone);
+    const end = dateTimeInZone(form.date, form.endTime, team.timezone);
+    if (!Number.isFinite(+start) || !Number.isFinite(+end) || end <= start) {
       addToast('Giờ kết thúc phải sau giờ bắt đầu (BR-21).', 'error');
       return;
     }
@@ -180,19 +192,21 @@ export function TrainingsPage() {
       addToast('Phát hiện trùng lịch! Vui lòng nhập lý do xác nhận.', 'error');
       return;
     }
-    const created = createTraining(
-      {
+    const payload = {
         title: form.title.trim(),
         objective: form.objective.trim() || null,
         startsAt: start.toISOString(),
         endsAt: end.toISOString(),
         venue: form.venue.trim(),
         participantIds: form.participantIds,
-      },
-      createConflicts.length > 0 ? conflictReason.trim() : null
-    );
-    setSelectedId(created._id);
+      };
+    const reason = createConflicts.length > 0 ? conflictReason.trim() : null;
+    const created = editingId ? await updateTraining(editingId, { ...payload, scheduleRevision: form.scheduleRevision, conflictReason: reason }) : await createTraining(payload, reason);
+    if (editingId && !created.ok) return;
+    if (!created) return;
+    if (!editingId) setSelectedId(created._id);
     setCreateOpen(false);
+    setEditingId(null);
     setConflictReason('');
     setForm((f) => ({ ...f, title: '', objective: '' }));
   };
@@ -223,6 +237,7 @@ export function TrainingsPage() {
         {canManageSport && !isSeasonClosed && (
           <Button
             onClick={() => {
+              setEditingId(null);
               setForm((f) => ({ ...f, participantIds: activePlayers.map((p) => p._id) }));
               setCreateOpen(true);
             }}
@@ -294,10 +309,18 @@ export function TrainingsPage() {
 
                 {canManageSport && !isSeasonClosed && (
                   <div className="flex flex-wrap gap-2">
+                    {['DRAFT', 'PUBLISHED'].includes(activeSession.status) && activeSession.attendanceState === 'OPEN' && <Button size="sm" variant="secondary" onClick={() => {
+                      setEditingId(activeSession._id);
+                      setConflictReason('');
+                      setForm({ title: activeSession.title, objective: activeSession.objective || '', date: new Intl.DateTimeFormat('en-CA', { timeZone: team.timezone || 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(activeSession.startsAt)), startTime: formatTime24(activeSession.startsAt, team.timezone), endTime: formatTime24(activeSession.endsAt, team.timezone), venue: activeSession.venue, participantIds: [...activeSession.participantIds], scheduleRevision: activeSession.scheduleRevision ?? 0 });
+                      setCreateOpen(true);
+                    }}>Sửa buổi tập</Button>}
                     {activeSession.status === 'DRAFT' && (
                       <Button
                         size="sm"
-                        onClick={() => transitionTrainingStatus(activeSession._id, 'PUBLISHED')}
+                        onClick={() => runAttendance('publish', () => transitionTrainingStatus(activeSession._id, 'PUBLISHED'))}
+                        loading={attendanceFeedback.key === 'publish' && attendancePending}
+                        disabled={attendancePending}
                       >
                         <Send className="h-3.5 w-3.5" aria-hidden="true" />
                         Công bố
@@ -333,20 +356,20 @@ export function TrainingsPage() {
                 )}
 
                 {/* Summary Badges */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
+                {!isPlayer && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
                   <div className="flex flex-wrap gap-2">
-                    <Badge tone="emerald">Có mặt: {attSummary.present}</Badge>
-                    <Badge tone="amber">Muộn: {attSummary.late}</Badge>
-                    <Badge tone="sky">Có phép: {attSummary.excused}</Badge>
-                    <Badge tone="rose">Vắng: {attSummary.absent}</Badge>
+                    <Badge tone="emerald">Có mặt: <AnimatedNumber value={attSummary.present} /></Badge>
+                    <Badge tone="amber">Muộn: <AnimatedNumber value={attSummary.late} /></Badge>
+                    <Badge tone="sky">Có phép: <AnimatedNumber value={attSummary.excused} /></Badge>
+                    <Badge tone="rose">Vắng: <AnimatedNumber value={attSummary.absent} /></Badge>
                     {attSummary.unmarked > 0 && (
-                      <Badge tone="slate">Chưa ĐD: {attSummary.unmarked}</Badge>
+                      <Badge tone="slate">Chưa ĐD: <AnimatedNumber value={attSummary.unmarked} /></Badge>
                     )}
                   </div>
                   <span className="font-mono font-bold text-slate-900 tabular-nums dark:text-slate-100">
                     Chuyên cần: {attSummary.rate ?? 'Chưa có dữ liệu'}
                   </span>
-                </div>
+                </div>}
 
                 {/* Attendance Table */}
                 <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
@@ -365,7 +388,7 @@ export function TrainingsPage() {
                     return (
                       <div
                         key={pid}
-                        className="flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                        className={`attendance-row attendance-${val.status.toLowerCase()} flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between`}
                       >
                         <div className="flex items-center gap-2.5">
                           <ShirtBadge number={reg?.shirtNumber} size="sm" />
@@ -384,6 +407,7 @@ export function TrainingsPage() {
                           <div className="flex items-center gap-2">
                             <Select
                               value={val.status}
+                              disabled={attendancePending}
                               onChange={(e) => setPlayerAttendance(pid, 'status', e.target.value)}
                               className="h-8 w-36 text-xs"
                               aria-label={`Điểm danh ${p?.fullName}`}
@@ -394,6 +418,7 @@ export function TrainingsPage() {
                             </Select>
                             <Input
                               value={val.note}
+                              disabled={attendancePending}
                               onChange={(e) => setPlayerAttendance(pid, 'note', e.target.value)}
                               placeholder="Ghi chú..."
                               className="h-8 w-32 text-xs"
@@ -412,11 +437,12 @@ export function TrainingsPage() {
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                     {activeSession.attendanceState === 'OPEN' ? (
                       <>
-                        <Button variant="secondary" size="sm" onClick={handleSaveAttendance}>
+                        <Button variant="secondary" size="sm" onClick={handleSaveAttendance} loading={attendanceFeedback.key === 'save' && attendancePending} disabled={attendancePending}>
+                          {attendanceFeedback.key === 'save' && attendanceFeedback.status === 'success' && <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}
                           Lưu điểm danh
                         </Button>
                         {activeSession.status === 'COMPLETED' && (
-                          <Button size="sm" onClick={handleFinalize}>
+                          <Button size="sm" onClick={handleFinalize} loading={attendanceFeedback.key === 'finalize' && attendancePending} disabled={attendancePending}>
                             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                             Chốt điểm danh (FINALIZED)
                           </Button>
@@ -444,7 +470,7 @@ export function TrainingsPage() {
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title="Tạo buổi tập mới"
+        title={editingId ? 'Sửa buổi tập' : 'Tạo buổi tập mới'}
         maxWidth="max-w-lg"
       >
         <form onSubmit={handleCreateSubmit} className="space-y-4">
@@ -491,6 +517,11 @@ export function TrainingsPage() {
               onChange={(e) => setForm({ ...form, venue: e.target.value })}
             />
           </Field>
+          <Field label="Cầu thủ tham gia" required>
+            <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-700">
+              {activePlayers.map((p) => <label key={p._id} className="flex items-center gap-2 p-1 text-sm"><input type="checkbox" checked={form.participantIds.includes(p._id)} onChange={(e) => setForm((old) => ({ ...old, participantIds: e.target.checked ? [...old.participantIds, p._id] : old.participantIds.filter((id) => id !== p._id) }))} />{p.fullName}</label>)}
+            </div>
+          </Field>
 
           {createConflicts.length > 0 && (
             <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300">
@@ -509,7 +540,7 @@ export function TrainingsPage() {
 
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>Hủy</Button>
-            <Button type="submit">Tạo buổi tập (Nháp)</Button>
+            <Button type="submit">{editingId ? 'Lưu thay đổi' : 'Tạo buổi tập (Nháp)'}</Button>
           </div>
         </form>
       </Modal>
@@ -517,9 +548,9 @@ export function TrainingsPage() {
       <ConfirmDialog
         open={reopenDialog.open}
         onClose={() => setReopenDialog({ open: false, reason: '' })}
-        onConfirm={() => {
-          reopenAttendance(activeSession._id, reopenDialog.reason);
-          setReopenDialog({ open: false, reason: '' });
+        onConfirm={async () => {
+          const result = await reopenAttendance(activeSession._id, reopenDialog.reason);
+          if (result.ok) setReopenDialog({ open: false, reason: '' });
         }}
         title="Mở lại điểm danh buổi tập"
         description="Buổi tập sẽ tạm loại khỏi thống kê chuyên cần cho đến khi được chốt lại (Mục 6.5)."
@@ -533,9 +564,9 @@ export function TrainingsPage() {
       <ConfirmDialog
         open={cancelDialog.open}
         onClose={() => setCancelDialog({ open: false, reason: '' })}
-        onConfirm={() => {
-          transitionTrainingStatus(activeSession._id, 'CANCELLED', cancelDialog.reason);
-          setCancelDialog({ open: false, reason: '' });
+        onConfirm={async () => {
+          const result = await transitionTrainingStatus(activeSession._id, 'CANCELLED', cancelDialog.reason);
+          if (result.ok) setCancelDialog({ open: false, reason: '' });
         }}
         title="Hủy buổi tập"
         description={`Xác nhận hủy buổi tập "${activeSession?.title}"?`}

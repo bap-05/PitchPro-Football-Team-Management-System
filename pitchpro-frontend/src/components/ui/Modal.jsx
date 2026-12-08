@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X, AlertTriangle } from 'lucide-react';
 import { Button } from './Button';
 import { cn } from '../../utils/format';
@@ -15,9 +16,9 @@ export function Modal({ open, onClose, title, subtitle, children, footer, maxWid
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+      className="modal-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
@@ -27,7 +28,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, maxWid
     >
       <div
         className={cn(
-          'w-full rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900',
+          'modal-panel-enter w-full rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900',
           'flex max-h-[90vh] flex-col overflow-hidden',
           maxWidth
         )}
@@ -59,7 +60,8 @@ export function Modal({ open, onClose, title, subtitle, children, footer, maxWid
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

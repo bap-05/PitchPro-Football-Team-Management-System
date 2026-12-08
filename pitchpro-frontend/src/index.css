@@ -47,3 +47,74 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgb(100 116 139 / 0.55);
 }
+
+/* Keep navigation visible and make route changes feel connected. */
+.top-nav-scroll { scrollbar-width: thin; scrollbar-color: rgb(148 163 184 / .35) transparent; }
+.top-nav-link { transition: color 180ms ease, background-color 180ms ease; }
+.top-nav-link::after { position: absolute; right: 1rem; bottom: 0; left: 1rem; height: 3px; border-radius: 3px 3px 0 0; background: #059669; content: ''; transform: scaleX(0); transform-origin: center; transition: transform 220ms cubic-bezier(.2,.7,.2,1); }
+.top-nav-link:hover::after { transform: scaleX(.35); }
+.top-nav-link-active::after { transform: scaleX(1); }
+.route-enter { animation: route-enter 260ms cubic-bezier(.2,.7,.2,1) both; }
+@keyframes route-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+/* Shared motion for navigation, cards, feedback and tactical positions. */
+.top-nav-link::after { content: none; }
+.top-nav-indicator { position: absolute; z-index: 1; bottom: 0; left: 0; height: 3px; border-radius: 3px 3px 0 0; background: #059669; opacity: 0; pointer-events: none; }
+.top-nav-indicator.ready { transition: transform 300ms cubic-bezier(.2,.7,.2,1), width 300ms cubic-bezier(.2,.7,.2,1), opacity 150ms; }
+.dashboard-kpis > * { animation: card-enter 400ms cubic-bezier(.2,.7,.2,1) both; }
+.dashboard-kpis > :nth-child(2) { animation-delay: 70ms; }
+.dashboard-kpis > :nth-child(3) { animation-delay: 140ms; }
+.dashboard-kpis > :nth-child(4) { animation-delay: 210ms; }
+.pitch-slot { transition: left 500ms cubic-bezier(.22,.75,.22,1), top 500ms cubic-bezier(.22,.75,.22,1); }
+.interactive-card { transition: transform 200ms ease, box-shadow 200ms ease, border-color 200ms ease !important; }
+@media (hover: hover) { .interactive-card:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgb(15 23 42 / .08); } }
+.interactive-card:focus-within { border-color: #10b981; box-shadow: 0 0 0 2px rgb(16 185 129 / .18); }
+.interactive-card:active { transform: scale(.99); }
+.toast-enter { animation: toast-enter 260ms cubic-bezier(.2,.7,.2,1) both; }
+.modal-backdrop-enter { animation: fade-in 200ms ease both; }
+.modal-panel-enter { animation: modal-enter 240ms cubic-bezier(.2,.7,.2,1) both; }
+.menu-enter { transform-origin: top right; animation: menu-enter 180ms cubic-bezier(.2,.7,.2,1) both; }
+@keyframes card-enter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+.match-stat-row { animation: card-enter 300ms ease both; }
+.admin-team-layout > * { animation: card-enter 350ms cubic-bezier(.2,.7,.2,1) both; }
+@keyframes toast-enter { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modal-enter { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes menu-enter { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (prefers-reduced-motion: reduce) { .dashboard-kpis > * { animation-delay: 0ms !important; } .interactive-card { transition-duration: 0.01ms !important; } }
+
+/* Hide the upper controls on downward scroll while keeping tabs available. */
+.scroll-header { top: 0; transition: top 240ms cubic-bezier(.2,.7,.2,1); }
+.scroll-header.is-compact { top: calc(0px - var(--header-info-height, 0px)); }
+
+.match-featured { background: linear-gradient(110deg, #f0fdf5, #fff 70%); }
+.dark .match-featured { background: linear-gradient(110deg, #123c32, #0f172a 75%); }
+.match-view-enter { animation: route-enter 240ms cubic-bezier(.2,.7,.2,1) both; }
+.live-indicator { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: live-pulse 1.8s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: .45; transform: scale(.8); } }
+
+.match-event-enter { animation: match-event-enter 280ms ease both; }
+@keyframes match-event-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+/* Contextual feedback for lineups, match events and attendance. */
+.pitch-drop-target { outline: 3px solid rgb(16 185 129 / .35); outline-offset: 3px; }
+.pitch-drop-hover { outline-color: rgb(16 185 129 / .9); transform: scale(1.1); box-shadow: 0 0 0 8px rgb(16 185 129 / .18); }
+.pitch-drop-success { animation: pitch-drop-success 550ms ease-out both; }
+@keyframes pitch-drop-success { 0% { box-shadow: 0 0 0 0 rgb(52 211 153 / .8); opacity: 1; } 100% { box-shadow: 0 0 0 14px rgb(52 211 153 / 0); opacity: 0; } }
+.goal-icon::after { position: absolute; inset: -3px; border: 2px solid rgb(16 185 129 / .5); border-radius: .85rem; content: ''; animation: goal-flash 700ms ease-out 180ms both; pointer-events: none; }
+@keyframes goal-flash { from { opacity: .8; transform: scale(.85); } to { opacity: 0; transform: scale(1.5); } }
+.sub-arrow-in { animation: sub-in 400ms ease-out both; }
+.sub-arrow-out { animation: sub-out 400ms ease-out both; }
+@keyframes sub-in { from { opacity: 0; transform: translate(4px, -4px); } to { opacity: 1; transform: translate(0); } }
+@keyframes sub-out { from { opacity: 0; transform: translate(-4px, 4px); } to { opacity: 1; transform: translate(0); } }
+.attendance-row { transition: background-color 220ms ease; }
+.attendance-present { background-color: rgb(16 185 129 / .045); }
+.attendance-late { background-color: rgb(245 158 11 / .055); }
+.attendance-excused { background-color: rgb(14 165 233 / .045); }
+.attendance-absent { background-color: rgb(244 63 94 / .045); }
+.notification-card { transition: background-color 260ms ease, border-color 260ms ease; }
+.notification-dot { animation: notification-in 300ms ease-out both; }
+@keyframes notification-in { from { opacity: 0; transform: scale(.5); } to { opacity: 1; transform: scale(1); } }
+.empty-state-enter { animation: fade-in 220ms ease both; }
+
+@media (prefers-reduced-motion: reduce) { .match-event-enter { animation-delay: 0ms !important; } }

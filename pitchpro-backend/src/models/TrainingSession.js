@@ -56,6 +56,8 @@ const trainingSessionSchema = new mongoose.Schema(
       default: 'OPEN',
       index: true,
     },
+    attendanceVersion: { type: Number, default: 0, min: 0 },
+    scheduleRevision: { type: Number, default: 0, min: 0 },
   },
   {
     timestamps: true,

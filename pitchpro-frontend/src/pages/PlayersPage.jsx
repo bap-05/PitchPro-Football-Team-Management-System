@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useListMotion } from '../hooks/useListMotion';
 import {
   Search,
   Plus,
@@ -21,6 +22,7 @@ import { ConfirmDialog, Modal } from '../components/ui/Modal';
 import { FOOT_LABELS, POSITIONS, POSITION_LABELS, cn } from '../utils/format';
 
 export function PlayersPage() {
+  const listMotionRef = useListMotion();
   const {
     players,
     registrations,
@@ -32,6 +34,7 @@ export function PlayersPage() {
     isPlayer,
     currentUser,
     createPlayerWithRegistration,
+    registerExistingPlayer,
     archivePlayer,
   } = usePitchPro();
 
@@ -46,6 +49,9 @@ export function PlayersPage() {
   const pageSize = 8;
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const [registrationForm, setRegistrationForm] = useState({ playerId: '', shirtNumber: '', joinedOn: '', leftOn: '' });
+  const [registering, setRegistering] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState(null);
   const [archiveReason, setArchiveReason] = useState('');
 
@@ -115,7 +121,7 @@ export function PlayersPage() {
   const safePage = Math.min(page, totalPages);
   const pagedPlayers = filteredPlayers.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-  const handleCreateSubmit = (e) => {
+  const handleCreateSubmit = async (e) => {
     e.preventDefault();
     const errs = {};
     const trimmedName = form.fullName.trim();
@@ -140,7 +146,7 @@ export function PlayersPage() {
       return;
     }
 
-    const res = createPlayerWithRegistration(form);
+    const res = await createPlayerWithRegistration(form);
     if (!res.ok) {
       if (res.fieldError) setFormErrors(res.fieldError);
       return;
@@ -176,6 +182,7 @@ export function PlayersPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {canManageSport && !isSeasonClosed && <Button variant="secondary" onClick={() => { setRegistrationForm({ playerId: '', shirtNumber: '', joinedOn: '', leftOn: '' }); setRegisterOpen(true); }}>Đăng ký cầu thủ có sẵn</Button>}
           {canManageSport && !isSeasonClosed && (
             <Button onClick={() => setCreateOpen(true)}>
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -185,6 +192,21 @@ export function PlayersPage() {
         </div>
       </div>
 
+      <Modal open={registerOpen} onClose={() => setRegisterOpen(false)} title="Đăng ký cầu thủ vào mùa giải">
+        <form className="space-y-4" onSubmit={async (event) => {
+          event.preventDefault(); setRegistering(true);
+          try { const result = await registerExistingPlayer(registrationForm.playerId, registrationForm); if (result.ok) setRegisterOpen(false); } finally { setRegistering(false); }
+        }}>
+          <Field label="Cầu thủ" required><Select required value={registrationForm.playerId} onChange={(e) => setRegistrationForm({ ...registrationForm, playerId: e.target.value })}>
+            <option value="">Chọn cầu thủ</option>
+            {players.filter((p) => !p.archivedAt && !regByPlayer.has(p._id)).map((p) => <option key={p._id} value={p._id}>{p.fullName}</option>)}
+          </Select></Field>
+          <Field label="Số áo" required><Input type="number" min={1} max={99} required value={registrationForm.shirtNumber} onChange={(e) => setRegistrationForm({ ...registrationForm, shirtNumber: e.target.value })} /></Field>
+          <Field label="Ngày tham gia (để trống dùng ngày bắt đầu mùa)"><Input type="date" value={registrationForm.joinedOn} onChange={(e) => setRegistrationForm({ ...registrationForm, joinedOn: e.target.value })} /></Field>
+          <Field label="Ngày rời đội (nếu có)"><Input type="date" value={registrationForm.leftOn} onChange={(e) => setRegistrationForm({ ...registrationForm, leftOn: e.target.value })} /></Field>
+          <Button type="submit" loading={registering} disabled={registering}>Đăng ký</Button>
+        </form>
+      </Modal>
       {/* Filters Toolbar */}
       <Card>
         <CardContent className="p-4">
@@ -319,7 +341,7 @@ export function PlayersPage() {
           description="Thử thay đổi bộ lọc tìm kiếm hoặc đăng ký cầu thủ mới cho mùa giải."
         />
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div ref={listMotionRef} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {pagedPlayers.map((p) => {
             const isSelf = isPlayer && currentUser?.playerId === p._id;
             const showPrivate = canManageSport || isSelf;
@@ -328,7 +350,8 @@ export function PlayersPage() {
             return (
               <Card
                 key={p._id}
-                className="flex flex-col justify-between transition-colors hover:border-emerald-300 dark:hover:border-emerald-800"
+                data-motion-id={p._id}
+                className="interactive-card flex flex-col justify-between transition-colors hover:border-emerald-300 dark:hover:border-emerald-800"
               >
                 <CardContent className="p-4">
                   <div className="flex items-start justify-between gap-2">
@@ -616,9 +639,9 @@ export function PlayersPage() {
       <ConfirmDialog
         open={Boolean(archiveTarget)}
         onClose={() => setArchiveTarget(null)}
-        onConfirm={() => {
-          archivePlayer(archiveTarget._id, archiveReason);
-          setArchiveTarget(null);
+        onConfirm={async () => {
+          const result = await archivePlayer(archiveTarget._id, archiveReason);
+          if (result.ok) setArchiveTarget(null);
         }}
         title="Lưu trữ hồ sơ cầu thủ"
         description={`Bạn muốn lưu trữ hồ sơ của ${archiveTarget?.fullName}?`}

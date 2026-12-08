@@ -8,6 +8,7 @@ const refreshSessionSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    authVersion: { type: Number, default: 0, min: 0 },
     tokenHash: {
       type: String,
       required: true,

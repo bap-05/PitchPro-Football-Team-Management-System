@@ -14,20 +14,23 @@ export function ChangePasswordPage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     if (newPassword !== confirmPassword) {
       setError('Mật khẩu xác nhận không khớp.');
       return;
     }
-    const res = changePassword(currentPassword, newPassword);
+    setLoading(true);
+    const res = await changePassword(currentPassword, newPassword);
+    setLoading(false);
     if (!res.ok) {
       setError(res.message);
       return;
     }
-    navigate('/');
+    navigate('/login', { replace: true });
   };
 
   return (
@@ -92,7 +95,7 @@ export function ChangePasswordPage() {
             </Field>
 
             <div className="flex flex-wrap gap-2 pt-1">
-              <Button type="submit" className="flex-1">
+              <Button type="submit" loading={loading} className="flex-1">
                 Cập nhật mật khẩu
               </Button>
               {!currentUser?.mustChangePassword ? (

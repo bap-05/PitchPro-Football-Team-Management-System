@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
+import { useActionFeedback } from '../hooks/useActionFeedback';
 import {
   Save,
+  CheckCircle2,
   Send,
   AlertTriangle,
   ShieldAlert,
@@ -11,13 +13,15 @@ import {
 } from 'lucide-react';
 import { usePitchPro, useToast } from '../context/contexts';
 import { TacticalPitch } from '../components/lineup/TacticalPitch';
+import { CircularSquadList } from '../components/lineup/CircularSquadList';
 import { Button } from '../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import { Badge, ShirtBadge } from '../components/ui/Badge';
 import { EmptyState, PlayerAvatar } from '../components/ui/Feedback';
 import { Field, Input, Select } from '../components/ui/FormControls';
-import { Modal } from '../components/ui/Modal';
-import { formatDate, cn } from '../utils/format';
+import { ConfirmDialog, Modal } from '../components/ui/Modal';
+import { formatDate, cn, POSITIONS } from '../utils/format';
+import { lineupSnapshotPlayers } from '../utils/matchHistory';
 
 export function LineupsPage() {
   const {
@@ -27,6 +31,7 @@ export function LineupsPage() {
     isSeasonClosed,
     tactics,
     players,
+    historicalPlayers,
     registrations,
     suspensions,
     lineups,
@@ -34,8 +39,12 @@ export function LineupsPage() {
     isPlayer,
     saveLineup,
     saveTacticTemplate,
+    updateTacticTemplate,
+    deleteTacticTemplate,
   } = usePitchPro();
   const { addToast } = useToast();
+  const { feedback: saveFeedback, run: runSave, pending: savePending } = useActionFeedback();
+  const [draggingPlayerId, setDraggingPlayerId] = useState(null);
 
   const seasonMatches = useMemo(
     () =>
@@ -50,18 +59,41 @@ export function LineupsPage() {
 
   const existingLineup = lineups.find((l) => l.matchId === selectedMatch?._id);
 
+  // A match keeps its own coordinates even if its original template is edited or deleted.
+  const tacticOptions = useMemo(() => {
+    const snapshots = lineups.flatMap((lineup) => {
+      const compatible = tactics.some((tactic) => tactic.formation === lineup.formation && lineup.starters.every((starter) => tactic.slots.some((slot) => slot.role === starter.position && slot.x === starter.x && slot.y === starter.y)));
+      if (compatible || !lineup.starters.length) return [];
+      const slots = lineup.starters.map((starter) => ({ role: starter.position, x: starter.x, y: starter.y }));
+      for (const slot of tactics[0]?.slots || []) {
+        if (slots.length >= 11) break;
+        if (slots.some((item) => item.x === slot.x && item.y === slot.y) || (slot.role === 'GK' && slots.some((item) => item.role === 'GK'))) continue;
+        slots.push({ role: slot.role, x: slot.x, y: slot.y });
+      }
+      while (slots.length < 11) slots.push({ role: 'CM', x: 10 + slots.length * 7, y: 50 });
+      return [{ _id: `saved-${lineup._id}`, name: `${lineup.formation} · đội hình đã lưu`, formation: lineup.formation, slots, savedSnapshot: true }];
+    });
+    return [...tactics, ...snapshots];
+  }, [lineups, tactics]);
+
   const getInitialForMatch = (matchId) => {
     const lu = lineups.find((l) => l.matchId === matchId);
     if (lu) {
-      const matchedTac = tactics.find((t) => t.formation === lu.formation) || tactics[0];
+      const matchedTac = tacticOptions.find((t) => t._id === `saved-${lu._id}`) || tacticOptions.find((t) => t.formation === lu.formation) || tacticOptions[0];
       const nextSlots = Array(11).fill(null);
-      lu.starters.forEach((st, idx) => {
-        if (idx < 11) nextSlots[idx] = st.playerId;
+      lu.starters.forEach((st) => {
+        const index = matchedTac?.slots.findIndex((slot, i) => !nextSlots[i] && slot.role === st.position && slot.x === st.x && slot.y === st.y);
+        const fallback = matchedTac?.slots.findIndex((slot, i) => !nextSlots[i] && slot.role === st.position);
+        const target = index >= 0 ? index : fallback;
+        if (target >= 0) nextSlots[target] = st.playerId;
       });
       return {
-        tacticId: matchedTac._id,
+        tacticId: matchedTac?._id || '',
         slots: nextSlots,
-        subs: lu.substitutes.map((s) => s.playerId),
+        subs: lu.substitutes.reduce((slots, sub, index) => {
+          slots[sub.benchSlot ?? index] = sub.playerId;
+          return slots;
+        }, []),
       };
     }
     return {
@@ -72,18 +104,24 @@ export function LineupsPage() {
   };
 
   const initialMatchState = getInitialForMatch(selectedMatch?._id);
+  const isLocked = !canManageSport || isSeasonClosed || !selectedMatch || ['IN_PROGRESS', 'COMPLETED', 'CANCELLED'].includes(selectedMatch.status);
   const [selectedTacticId, setSelectedTacticId] = useState(initialMatchState.tacticId);
   const currentTactic = useMemo(
-    () => tactics.find((t) => t._id === selectedTacticId) || tactics[0],
-    [tactics, selectedTacticId]
+    () => tacticOptions.find((t) => t._id === (isLocked ? initialMatchState.tacticId : selectedTacticId)) || tacticOptions[0],
+    [tacticOptions, selectedTacticId, isLocked, initialMatchState.tacticId]
   );
 
   // Slots assignments: array length 11 of playerId or null
   const [slotPlayerIds, setSlotPlayerIds] = useState(initialMatchState.slots);
   const [substituteIds, setSubstituteIds] = useState(initialMatchState.subs);
+  const [editVersion, setEditVersion] = useState(existingLineup?.editVersion ?? 0);
   const [selectedSlotIndex, setSelectedSlotIndex] = useState(null);
+  const [selectedSubIndex, setSelectedSubIndex] = useState(null);
   const [saveTplOpen, setSaveTplOpen] = useState(false);
   const [tplName, setTplName] = useState('');
+  const [editTactic, setEditTactic] = useState(null);
+  const [deleteTactic, setDeleteTactic] = useState(null);
+  const [tacticBusy, setTacticBusy] = useState(false);
 
   const handleMatchChange = (nextMatchId) => {
     setSelectedMatchId(nextMatchId);
@@ -91,7 +129,9 @@ export function LineupsPage() {
     setSelectedTacticId(nextInit.tacticId);
     setSlotPlayerIds(nextInit.slots);
     setSubstituteIds(nextInit.subs);
+    setEditVersion(lineups.find((l) => l.matchId === nextMatchId)?.editVersion ?? 0);
     setSelectedSlotIndex(null);
+    setSelectedSubIndex(null);
   };
 
   // Squad eligibility calculation (BR-08, BR-25)
@@ -115,9 +155,13 @@ export function LineupsPage() {
       .map((p) => {
         const reg = regMap.get(p._id);
         const isSuspended = suspSet.has(p._id);
-        const eligible = reg.status === 'ACTIVE' && p.fitnessStatus === 'FIT' && !isSuspended;
+        const dateParts = selectedMatch && Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: team.timezone || 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(selectedMatch.scheduledAt)).map(({ type, value }) => [type, value]));
+        const matchDay = dateParts && `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
+        const dateEligible = !matchDay || ((!reg.joinedOn || reg.joinedOn.slice(0, 10) <= matchDay) && (!reg.leftOn || reg.leftOn.slice(0, 10) >= matchDay));
+        const eligible = reg.status === 'ACTIVE' && dateEligible && p.fitnessStatus === 'FIT' && !isSuspended;
         let blockReason = null;
         if (reg.status !== 'ACTIVE') blockReason = `Đăng ký: ${reg.status}`;
+        else if (!dateEligible) blockReason = 'Đăng ký không có hiệu lực vào ngày trận';
         else if (p.fitnessStatus === 'INJURED') blockReason = 'Chấn thương (INJURED)';
         else if (isSuspended) blockReason = 'Bị treo giò trận này';
         return {
@@ -130,21 +174,20 @@ export function LineupsPage() {
         };
       })
       .sort((a, b) => a.shirtNumber - b.shirtNumber);
-  }, [players, registrations, suspensions, selectedSeasonId, selectedMatch]);
+  }, [players, registrations, suspensions, selectedSeasonId, selectedMatch, team.timezone]);
 
   const squadById = useMemo(() => new Map(squad.map((p) => [p._id, p])), [squad]);
+  const displaySquad = useMemo(() => {
+    if (!isLocked || !existingLineup) return squad;
+    return lineupSnapshotPlayers(existingLineup, [...historicalPlayers, ...players]);
+  }, [isLocked, existingLineup, squad, historicalPlayers, players]);
+  const displaySquadById = useMemo(() => new Map(displaySquad.map((p) => [p._id, p])), [displaySquad]);
 
-  const isLocked =
-    !canManageSport ||
-    isSeasonClosed ||
-    !selectedMatch ||
-    selectedMatch.status === 'IN_PROGRESS' ||
-    selectedMatch.status === 'COMPLETED' ||
-    selectedMatch.status === 'CANCELLED';
-
-  const pitchAssignments = slotPlayerIds.map((pid) => {
+  const visibleSlots = isLocked ? initialMatchState.slots : slotPlayerIds;
+  const visibleSubs = isLocked ? initialMatchState.subs : substituteIds;
+  const pitchAssignments = visibleSlots.map((pid) => {
     if (!pid) return null;
-    const p = squadById.get(pid);
+    const p = displaySquadById.get(pid);
     if (!p) return null;
     return {
       playerId: p._id,
@@ -161,6 +204,7 @@ export function LineupsPage() {
 
   const handleSelectSlot = (index) => {
     if (isLocked) return;
+    setSelectedSubIndex(null);
     if (selectedSlotIndex === null) {
       setSelectedSlotIndex(index);
       return;
@@ -189,18 +233,20 @@ export function LineupsPage() {
       return;
     }
     // Remove from subs if present
-    setSubstituteIds((prev) => prev.filter((id) => id !== playerId));
+    setSubstituteIds((prev) => prev.map((id) => id === playerId ? null : id));
     setSlotPlayerIds((prev) => {
       const next = prev.map((id) => (id === playerId ? null : id));
       next[targetIndex] = playerId;
       return next;
     });
     setSelectedSlotIndex(null);
+    return true;
   };
 
   const handleDropOnPitch = ({ targetSlotIndex, playerId, fromSlotIndex }) => {
-    if (isLocked) return;
+    if (isLocked) return false;
     if (fromSlotIndex != null && !Number.isNaN(fromSlotIndex)) {
+      if (fromSlotIndex === targetSlotIndex) return false;
       setSlotPlayerIds((prev) => {
         const next = [...prev];
         const temp = next[targetSlotIndex];
@@ -208,25 +254,36 @@ export function LineupsPage() {
         next[fromSlotIndex] = temp;
         return next;
       });
+      return true;
     } else if (playerId) {
-      assignPlayerToSlot(playerId, targetSlotIndex);
+      return Boolean(assignPlayerToSlot(playerId, targetSlotIndex));
     }
+    return false;
   };
 
-  const handleAddSub = (playerId) => {
+  const handleAddSub = (playerId, requestedIndex = null) => {
     if (isLocked) return;
     const player = squadById.get(playerId);
     if (!player?.eligible) {
-      addToast(`Không thể đưa vào dự bị: ${player?.blockReason}`, 'error');
+      addToast(`Không thể đưa vào dự bị: ${player?.blockReason || 'Cầu thủ không hợp lệ'}`, 'error');
       return;
     }
     const maxSubs = selectedMatch?.maxSubstitutes ?? 9;
-    if (substituteIds.length >= maxSubs) {
+    const slots = Array.from({ length: maxSubs }, (_, index) => substituteIds[index] || null);
+    let targetIndex = requestedIndex;
+    if (targetIndex == null) targetIndex = slots.findIndex((id) => !id);
+    if (targetIndex < 0 || targetIndex >= maxSubs) {
       addToast(`Danh sách dự bị tối đa ${maxSubs} người (BR-11).`, 'error');
       return;
     }
+    const previousIndex = slots.indexOf(playerId);
+    const displaced = slots[targetIndex];
+    if (previousIndex >= 0 && previousIndex !== targetIndex) slots[previousIndex] = displaced;
+    slots[targetIndex] = playerId;
     setSlotPlayerIds((prev) => prev.map((id) => (id === playerId ? null : id)));
-    setSubstituteIds((prev) => (prev.includes(playerId) ? prev : [...prev, playerId]));
+    setSubstituteIds(slots);
+    setSelectedSlotIndex(null);
+    setSelectedSubIndex(null);
   };
 
   const buildLineupPayload = () => {
@@ -246,18 +303,26 @@ export function LineupsPage() {
       }
     });
     const substitutes = substituteIds
-      .map((pid) => squadById.get(pid))
-      .filter(Boolean)
-      .map((p) => ({
-        playerId: p._id,
-        shirtNumber: p.shirtNumber,
-        position: p.primaryPosition,
+      .map((pid, benchSlot) => ({ player: squadById.get(pid), benchSlot }))
+      .filter(({ player }) => Boolean(player))
+      .map(({ player, benchSlot }) => ({
+        playerId: player._id,
+        shirtNumber: player.shirtNumber,
+        position: player.primaryPosition,
+        benchSlot,
       }));
     return {
       formation: currentTactic.formation,
+      editVersion,
       starters,
       substitutes,
     };
+  };
+
+  const persistLineup = async (publish) => {
+    const result = await saveLineup(selectedMatch._id, buildLineupPayload(), publish);
+    if (result.ok) setEditVersion(result.lineup.editVersion ?? 0);
+    return result;
   };
 
   const handlePublish = () => {
@@ -279,14 +344,14 @@ export function LineupsPage() {
       addToast(`Cầu thủ ${ineligible.fullName} không đủ điều kiện thi đấu (${ineligible.blockReason}).`, 'error');
       return;
     }
-    saveLineup(selectedMatch._id, buildLineupPayload(), true);
+    runSave('publish', () => persistLineup(true));
   };
 
   // Player sees only published lineup
   const hideDraftFromPlayer = isPlayer && (!existingLineup || existingLineup.status !== 'PUBLISHED');
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" onDragEnd={() => setDraggingPlayerId(null)} onDropCapture={() => setDraggingPlayerId(null)}>
       {/* Header & Controls */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
@@ -321,25 +386,32 @@ export function LineupsPage() {
                 aria-label="Chọn sơ đồ chiến thuật"
                 className="w-40"
               >
-                {tactics.map((t) => (
+                {tacticOptions.filter((t) => !t.savedSnapshot || t._id === `saved-${existingLineup?._id}`).map((t) => (
                   <option key={t._id} value={t._id}>
                     {t.name}
                   </option>
                 ))}
               </Select>
 
+              {currentTactic && !currentTactic.savedSnapshot && !isLocked && <>
+                <Button variant="secondary" size="sm" onClick={() => setEditTactic({ _id: currentTactic._id, name: currentTactic.name, formation: currentTactic.formation, editRevision: currentTactic.editRevision ?? 0, slots: currentTactic.slots.map(({ role, x, y }) => ({ role, x, y })) })}>Sửa mẫu</Button>
+                <Button variant="secondary" size="sm" onClick={() => setDeleteTactic({ _id: currentTactic._id, name: currentTactic.name, editRevision: currentTactic.editRevision ?? 0 })}>Xóa mẫu</Button>
+              </>}
+
               {!isLocked && (
                 <>
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={() => saveLineup(selectedMatch._id, buildLineupPayload(), false)}
+                    loading={saveFeedback.key === 'draft' && savePending}
+                    disabled={savePending}
+                    onClick={() => runSave('draft', () => persistLineup(false))}
                   >
-                    <Save className="h-4 w-4" aria-hidden="true" />
+                    {saveFeedback.key === 'draft' && saveFeedback.status === 'success' ? <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> : <Save className="h-4 w-4" aria-hidden="true" />}
                     Lưu nháp
                   </Button>
-                  <Button size="sm" onClick={handlePublish}>
-                    <Send className="h-4 w-4" aria-hidden="true" />
+                  <Button size="sm" onClick={handlePublish} loading={saveFeedback.key === 'publish' && savePending} disabled={savePending}>
+                    {saveFeedback.key === 'publish' && saveFeedback.status === 'success' ? <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
                     Công bố
                   </Button>
                 </>
@@ -405,63 +477,51 @@ export function LineupsPage() {
                 onSelectSlot={handleSelectSlot}
                 onDropPlayerToSlot={handleDropOnPitch}
                 editable={!isLocked}
+                draggingPlayerId={draggingPlayerId}
+                onDragPlayerChange={setDraggingPlayerId}
               />
 
               {/* Substitutes Bench */}
               <div className="space-y-2 pt-2">
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Danh sách dự bị ({substituteIds.length}/{selectedMatch.maxSubstitutes})
+                    Danh sách dự bị ({visibleSubs.filter(Boolean).length}/{selectedMatch.maxSubstitutes ?? 9})
                   </p>
                 </div>
-                {substituteIds.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2.5 text-xs text-slate-500 dark:border-slate-800">
-                    Chưa có cầu thủ dự bị.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {substituteIds.map((pid) => {
-                      const p = squadById.get(pid);
-                      if (!p) return null;
-                      return (
-                        <div
-                          key={pid}
-                          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-950"
-                        >
-                          <ShirtBadge number={p.shirtNumber} isGk={p.primaryPosition === 'GK'} size="sm" />
-                          <span className="font-semibold text-slate-800 dark:text-slate-200">{p.fullName}</span>
-                          <span className="font-mono text-[10px] text-slate-500">{p.primaryPosition}</span>
-                          {!isLocked && (
-                            <button
-                              type="button"
-                              aria-label={`Bỏ ${p.fullName} khỏi dự bị`}
-                              onClick={() => setSubstituteIds((prev) => prev.filter((id) => id !== pid))}
-                              className="rounded p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                {!isLocked && <p className="text-xs text-slate-500 dark:text-slate-400">Chọn một ô rồi chọn cầu thủ, hoặc kéo cầu thủ vào ô dự bị.</p>}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {Array.from({ length: selectedMatch.maxSubstitutes ?? 9 }, (_, index) => {
+                    const pid = visibleSubs[index];
+                    const player = pid ? displaySquadById.get(pid) : null;
+                    const selected = selectedSubIndex === index;
+                    return <div key={index} className={cn('relative rounded-lg border transition-colors', selected ? 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-500/20 dark:bg-emerald-950/40' : 'border-dashed border-slate-300 bg-slate-50 dark:border-slate-700 dark:bg-slate-950/50')}
+                      onDragOver={(event) => { if (!isLocked) event.preventDefault(); }}
+                      onDrop={(event) => { if (isLocked) return; event.preventDefault(); const playerId = event.dataTransfer.getData('text/playerId'); if (playerId) handleAddSub(playerId, index); }}
+                      draggable={!isLocked && Boolean(player)}
+                      onDragStart={(event) => { if (player) { setDraggingPlayerId(player._id); event.dataTransfer.setData('text/playerId', player._id); } }}>
+                      <button type="button" disabled={isLocked} aria-pressed={!isLocked ? selected : undefined} aria-label={`Ô dự bị ${index + 1}: ${player ? player.fullName : 'trống'}`} onClick={() => { setSelectedSlotIndex(null); setSelectedSubIndex(selected ? null : index); }} className="flex min-h-16 w-full items-center gap-2 rounded-lg px-2.5 py-2 pr-8 text-left focus-visible:outline-2 focus-visible:outline-emerald-500 disabled:cursor-default">
+                        {player ? <><ShirtBadge number={player.shirtNumber} isGk={player.primaryPosition === 'GK'} size="sm" /><span className="min-w-0"><span className="block truncate text-xs font-semibold text-slate-800 dark:text-slate-200">{player.fullName}</span><span className="font-mono text-[10px] text-slate-500">{player.primaryPosition}</span></span></> : <><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-dashed border-slate-400 text-slate-500"><Plus className="h-3.5 w-3.5" aria-hidden="true" /></span><span className="text-xs text-slate-500">Dự bị {index + 1}</span></>}
+                      </button>
+                      {player && !isLocked && <button type="button" aria-label={`Bỏ ${player.fullName} khỏi dự bị`} onClick={() => setSubstituteIds((prev) => prev.map((id, i) => i === index ? null : id))} className="absolute right-2 top-2 rounded p-1 text-slate-400 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-emerald-500"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></button>}
+                    </div>;
+                  })}
+                </div>
               </div>
             </CardContent>
           </Card>
 
           {/* Right: Squad Picker (only Coach/Admin or Read-only summary for Player) */}
-          <Card className="xl:col-span-5">
+          <Card className="flex flex-col xl:col-span-5 xl:h-0 xl:min-h-full">
             <CardHeader>
               <CardTitle>
                 {canManageSport ? 'Danh sách cầu thủ mùa giải' : 'Đội hình ra sân chính thức'}
               </CardTitle>
-              <span className="text-xs text-slate-500 tabular-nums">{squad.length} cầu thủ</span>
+              <span className="text-xs text-slate-500 tabular-nums">{displaySquad.length} cầu thủ</span>
             </CardHeader>
-            <CardContent className="max-h-[700px] space-y-2 overflow-y-auto p-4">
-              {squad.map((p) => {
-                const inStarterIdx = slotPlayerIds.indexOf(p._id);
-                const inSubs = substituteIds.includes(p._id);
+            <CircularSquadList>
+              {displaySquad.map((p) => {
+                const inStarterIdx = visibleSlots.indexOf(p._id);
+                const inSubs = visibleSubs.includes(p._id);
                 const assignedSlotRole = inStarterIdx >= 0 ? currentTactic.slots[inStarterIdx]?.role : null;
                 const mismatch =
                   assignedSlotRole &&
@@ -475,6 +535,7 @@ export function LineupsPage() {
                     key={p._id}
                     draggable={!isLocked && p.eligible}
                     onDragStart={(e) => {
+                      setDraggingPlayerId(p._id);
                       e.dataTransfer.setData('text/playerId', p._id);
                     }}
                     className={cn(
@@ -513,6 +574,9 @@ export function LineupsPage() {
 
                     {!isLocked && p.eligible && (
                       <div className="flex shrink-0 items-center gap-1">
+                        {selectedSubIndex !== null && (
+                          <Button size="sm" onClick={() => handleAddSub(p._id, selectedSubIndex)}>Xếp dự bị {selectedSubIndex + 1}</Button>
+                        )}
                         {selectedSlotIndex !== null && (
                           <Button
                             size="sm"
@@ -521,7 +585,7 @@ export function LineupsPage() {
                             Xếp vào {currentTactic.slots[selectedSlotIndex].role}
                           </Button>
                         )}
-                        {!inSubs && (
+                        {!inSubs && selectedSubIndex === null && (
                           <Button
                             variant="secondary"
                             size="sm"
@@ -537,12 +601,33 @@ export function LineupsPage() {
                   </div>
                 );
               })}
-            </CardContent>
+            </CircularSquadList>
           </Card>
         </div>
       )}
 
       {/* Save Tactic Template Modal */}
+      <Modal open={Boolean(editTactic)} onClose={() => setEditTactic(null)} title="Sửa mẫu chiến thuật" subtitle="Đội hình đã lưu trong các trận không bị thay đổi." maxWidth="max-w-xl">
+        {editTactic && <form className="space-y-4" onSubmit={async (event) => {
+          event.preventDefault();
+          setTacticBusy(true);
+          try { const updated = await updateTacticTemplate(editTactic._id, { ...editTactic, slots: editTactic.slots.map((slot) => ({ ...slot, x: Number(slot.x), y: Number(slot.y) })) }); if (updated) { setSelectedTacticId(updated._id); setEditTactic(null); } } finally { setTacticBusy(false); }
+        }}>
+          <Field label="Tên mẫu" required><Input required maxLength={100} value={editTactic.name} onChange={(event) => setEditTactic({ ...editTactic, name: event.target.value })} /></Field>
+          <Field label="Sơ đồ" required hint="Ví dụ: 4-3-3"><Input required pattern="[0-9](-[0-9]){1,4}" value={editTactic.formation} onChange={(event) => setEditTactic({ ...editTactic, formation: event.target.value })} /></Field>
+          <p className="text-sm font-semibold">Vị trí trên sân (tọa độ 0–100)</p>
+          {editTactic.slots.map((slot, index) => <div key={index} className="grid grid-cols-[2rem_1fr_1fr_1fr] items-center gap-2">
+            <span className="text-xs text-slate-500">{index + 1}</span>
+            <Select aria-label={`Vai trò vị trí ${index + 1}`} value={slot.role} onChange={(event) => setEditTactic((old) => ({ ...old, slots: old.slots.map((item, i) => i === index ? { ...item, role: event.target.value } : item) }))}>{POSITIONS.map((position) => <option key={position} value={position}>{position}</option>)}</Select>
+            {['x', 'y'].map((axis) => <Input key={axis} aria-label={`${axis.toUpperCase()} vị trí ${index + 1}`} type="number" required min={0} max={100} step="any" value={slot[axis]} onChange={(event) => setEditTactic((old) => ({ ...old, slots: old.slots.map((item, i) => i === index ? { ...item, [axis]: event.target.value } : item) }))} />)}
+          </div>)}
+          <div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setEditTactic(null)}>Hủy</Button><Button type="submit" loading={tacticBusy} disabled={tacticBusy}>Lưu thay đổi</Button></div>
+        </form>}
+      </Modal>
+      <ConfirmDialog open={Boolean(deleteTactic)} onClose={() => setDeleteTactic(null)} title="Xóa mẫu chiến thuật" description={`Xóa mẫu ${deleteTactic?.name || ''}? Các đội hình đã lưu sẽ được giữ lại.`} confirmLabel="Xóa mẫu" variant="danger" loading={tacticBusy} onConfirm={async () => {
+        setTacticBusy(true);
+        try { const result = await deleteTacticTemplate(deleteTactic._id, deleteTactic.editRevision); if (result.ok) { setSelectedTacticId(tactics.find((t) => t._id !== deleteTactic._id)?._id || ''); setDeleteTactic(null); } } finally { setTacticBusy(false); }
+      }} />
       <Modal
         open={saveTplOpen}
         onClose={() => setSaveTplOpen(false)}
@@ -550,14 +635,15 @@ export function LineupsPage() {
         maxWidth="max-w-sm"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!tplName.trim()) return;
-            const created = saveTacticTemplate({
+            const created = await saveTacticTemplate({
               name: tplName.trim(),
               formation: currentTactic.formation,
               slots: currentTactic.slots,
             });
+            if (!created) return;
             setSelectedTacticId(created._id);
             setTplName('');
             setSaveTplOpen(false);

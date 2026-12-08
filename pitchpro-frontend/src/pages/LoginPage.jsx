@@ -7,17 +7,17 @@ import { Card, CardContent } from '../components/ui/Card';
 import { Field, Input } from '../components/ui/FormControls';
 
 export function LoginPage() {
-  const { login, team, users } = usePitchPro();
+  const { login, team } = usePitchPro();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState('hlv@pitchpro.local');
-  const [password, setPassword] = useState('PitchPro@2026');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     if (!email.trim() || !password) {
@@ -25,19 +25,10 @@ export function LoginPage() {
       return;
     }
     setLoading(true);
-    setTimeout(() => {
-      const res = login(email, password);
-      setLoading(false);
-      if (!res.ok) {
-        setError(res.message);
-        return;
-      }
-      if (res.user.mustChangePassword) {
-        navigate('/change-password');
-      } else {
-        navigate('/');
-      }
-    }, 300);
+    const res = await login(email, password);
+    setLoading(false);
+    if (!res.ok) { setError(res.message); return; }
+    navigate(res.user.mustChangePassword ? '/change-password' : '/');
   };
 
   return (
@@ -124,30 +115,6 @@ export function LoginPage() {
               </Button>
             </form>
 
-            <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
-              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                Chọn nhanh tài khoản Demo
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                {users.map((u) => (
-                  <button
-                    key={u._id}
-                    type="button"
-                    onClick={() => {
-                      setEmail(u.email);
-                      setPassword('PitchPro@2026');
-                      setError('');
-                    }}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-left transition-colors hover:border-emerald-400 hover:bg-emerald-50/50 dark:border-slate-800 dark:bg-slate-950 dark:hover:border-emerald-700 dark:hover:bg-emerald-950/30 cursor-pointer"
-                  >
-                    <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-200">
-                      {u.role} {u.mustChangePassword ? '(Đổi MK)' : ''}
-                    </p>
-                    <p className="truncate text-[10px] text-slate-500">{u.email}</p>
-                  </button>
-                ))}
-              </div>
-            </div>
           </CardContent>
         </Card>
       </div>

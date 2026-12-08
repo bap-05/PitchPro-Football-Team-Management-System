@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AnimatedNumber } from '../components/ui/AnimatedNumber';
 import {
   Trophy,
   Target,
@@ -7,7 +9,6 @@ import {
   ArrowUpRight,
   Clock,
   MapPin,
-  AlertCircle,
 } from 'lucide-react';
 import { usePitchPro } from '../context/contexts';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
@@ -51,11 +52,14 @@ function buildLeaderboard(players, registrations, statsMap, seasonId, field) {
 }
 
 export function DashboardPage() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(timer); }, []);
   const {
     team,
     selectedSeason,
     selectedSeasonId,
     players,
+    historicalPlayers,
     registrations,
     matches,
     trainings,
@@ -79,24 +83,20 @@ export function DashboardPage() {
   const winRate = formatPercent(wins, totalConfirmed);
   const attendanceRate = formatPercent(attPresentLate, attTotalDenom);
 
-  const topScorers = buildLeaderboard(players, registrations, playerStatsMap, selectedSeasonId, 'goals');
-  const topAssists = buildLeaderboard(players, registrations, playerStatsMap, selectedSeasonId, 'assists');
+  const topScorers = buildLeaderboard([...players, ...historicalPlayers], registrations, playerStatsMap, selectedSeasonId, 'goals');
+  const topAssists = buildLeaderboard([...players, ...historicalPlayers], registrations, playerStatsMap, selectedSeasonId, 'assists');
 
   const seasonMatches = matches.filter((m) => m.seasonId === selectedSeasonId);
   const upcomingMatches = seasonMatches
     .filter((m) => m.status === 'SCHEDULED' && (!isPlayer || m.publicationState === 'PUBLISHED'))
     .sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt));
 
-  const reopenedMatches = seasonMatches.filter(
-    (m) => m.status === 'COMPLETED' && m.resultState === 'DRAFT'
-  );
-
   const upcomingTrainings = trainings
     .filter(
       (t) =>
         t.seasonId === selectedSeasonId &&
         t.status === 'PUBLISHED' &&
-        new Date(t.startsAt) >= new Date('2026-12-01T00:00:00Z')
+        new Date(t.startsAt).getTime() >= now
     )
     .sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt));
 
@@ -132,18 +132,8 @@ export function DashboardPage() {
         </Link>
       </div>
 
-      {/* Notice for reopened matches excluded from stats */}
-      {reopenedMatches.length > 0 && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>
-            Có <strong>{reopenedMatches.length}</strong> trận đã đá xong nhưng kết quả đang được điều chỉnh (<span className="font-mono">DRAFT</span>) nên tạm chưa tính vào bảng thống kê này (FR-M07).
-          </span>
-        </div>
-      )}
-
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="dashboard-kpis grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card>
           <CardContent className="flex items-center justify-between p-5">
             <div>
@@ -151,7 +141,7 @@ export function DashboardPage() {
                 Trận đã xác nhận
               </p>
               <p className="mt-1.5 font-mono text-3xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-                {totalConfirmed}
+                <AnimatedNumber value={totalConfirmed} />
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                 {wins} Thắng · {draws} Hòa · {losses} Thua
@@ -170,7 +160,7 @@ export function DashboardPage() {
                 Tỷ lệ thắng
               </p>
               <p className="mt-1.5 font-mono text-3xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-                {winRate ?? '—'}
+                <AnimatedNumber value={winRate == null ? null : Number.parseFloat(winRate)} decimals={1} suffix="%" />
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {winRate ? 'Trên tổng trận xác nhận' : 'Chưa có dữ liệu'}
@@ -189,7 +179,7 @@ export function DashboardPage() {
                 Bàn thắng / Thua
               </p>
               <p className="mt-1.5 font-mono text-3xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-                {goalsFor} <span className="text-slate-400">:</span> {goalsAgainst}
+                <AnimatedNumber value={goalsFor} /> <span className="text-slate-400">:</span> <AnimatedNumber value={goalsAgainst} />
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                 Hiệu số: {goalsFor - goalsAgainst >= 0 ? `+${goalsFor - goalsAgainst}` : goalsFor - goalsAgainst}
@@ -208,7 +198,7 @@ export function DashboardPage() {
                 Chuyên cần tập luyện
               </p>
               <p className="mt-1.5 font-mono text-3xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-                {attendanceRate ?? '—'}
+                <AnimatedNumber value={attendanceRate == null ? null : Number.parseFloat(attendanceRate)} decimals={1} suffix="%" />
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {attendanceRate ? 'Buổi tập đã chốt (loại Có phép)' : 'Chưa có dữ liệu'}

@@ -26,6 +26,8 @@ const notificationJobSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    title: { type: String, required: true },
+    content: { type: String, default: null },
     status: {
       type: String,
       enum: ['PENDING', 'PROCESSING', 'SENT', 'FAILED'],

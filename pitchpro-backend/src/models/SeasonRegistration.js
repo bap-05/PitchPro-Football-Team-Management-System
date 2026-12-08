@@ -40,6 +40,7 @@ const seasonRegistrationSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    registrationRevision: { type: Number, default: 0, min: 0 },
   },
   {
     timestamps: true,

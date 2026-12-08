@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { cn } from '../../utils/format';
 
@@ -14,7 +15,11 @@ export function TacticalPitch({
   onSelectSlot,
   onDropPlayerToSlot,
   editable = false,
+  draggingPlayerId,
+  onDragPlayerChange,
 }) {
+  const [hoveredSlot, setHoveredSlot] = useState(null);
+  const [landed, setLanded] = useState({ index: null, serial: 0 });
   const getShortName = (fullName = '') => {
     const parts = fullName.trim().split(/\s+/);
     if (parts.length <= 1) return fullName;
@@ -80,9 +85,11 @@ export function TacticalPitch({
 
         return (
           <button
-            key={`${slot.role}-${index}`}
+            key={index}
             type="button"
             onClick={() => onSelectSlot?.(index)}
+            onDragEnter={() => { if (editable && draggingPlayerId) setHoveredSlot(index); }}
+            onDragLeave={() => setHoveredSlot((current) => current === index ? null : current)}
             onDragOver={(e) => {
               if (!editable) return;
               e.preventDefault();
@@ -92,15 +99,18 @@ export function TacticalPitch({
               e.preventDefault();
               const playerId = e.dataTransfer.getData('text/playerId');
               const fromSlot = e.dataTransfer.getData('text/fromSlot');
-              onDropPlayerToSlot?.({
+              setHoveredSlot(null);
+              const accepted = onDropPlayerToSlot?.({
                 targetSlotIndex: index,
                 playerId: playerId || null,
                 fromSlotIndex: fromSlot !== '' ? Number(fromSlot) : null,
               });
+              if (accepted) setLanded((current) => ({ index, serial: current.serial + 1 }));
             }}
             draggable={editable && Boolean(assigned)}
             onDragStart={(e) => {
               if (!editable || !assigned) return;
+              onDragPlayerChange?.(assigned.playerId);
               e.dataTransfer.setData('text/fromSlot', String(index));
               e.dataTransfer.setData('text/playerId', assigned.playerId);
             }}
@@ -114,7 +124,7 @@ export function TacticalPitch({
                 : `Vị trí trống ${slot.role}`
             }
             className={cn(
-              'group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center focus:outline-none',
+              'pitch-slot group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center focus:outline-none',
               editable ? 'cursor-pointer' : 'cursor-default'
             )}
           >
@@ -128,9 +138,12 @@ export function TacticalPitch({
                     : 'border-white bg-emerald-600 text-white shadow-sm dark:border-slate-900 dark:bg-emerald-500 dark:text-slate-950'
                   : 'border-dashed border-slate-400 bg-white/80 text-slate-500 dark:border-emerald-400/50 dark:bg-slate-900/80 dark:text-slate-300',
                 isSelected && 'ring-4 ring-emerald-400/70 scale-105',
-                editable && 'group-hover:scale-105'
+                editable && 'group-hover:scale-105',
+                editable && draggingPlayerId && 'pitch-drop-target',
+                hoveredSlot === index && draggingPlayerId && 'pitch-drop-hover'
               )}
             >
+              {landed.index === index && <span key={landed.serial} className="pitch-drop-success pointer-events-none absolute inset-0 rounded-full" aria-hidden="true" />}
               {assigned ? assigned.shirtNumber : '+'}
 
               {/* Status indicator dot (red for injured/suspended, yellow for out-of-position) */}

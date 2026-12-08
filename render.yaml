@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: pitchpro
+    runtime: node
+    plan: free
+    buildCommand: npm ci --prefix pitchpro-backend && npm ci --prefix pitchpro-frontend && npm run build --prefix pitchpro-frontend
+    startCommand: npm start --prefix pitchpro-backend
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.19.0
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false

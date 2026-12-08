@@ -34,6 +34,7 @@ export function Button({
     <button
       type={type}
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={cn(
         'inline-flex items-center justify-center rounded-lg font-medium transition-colors duration-150 cursor-pointer',
         'focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:ring-offset-1 dark:focus:ring-offset-slate-950',
@@ -50,7 +51,7 @@ export function Button({
           aria-hidden="true"
         />
       )}
-      {children}
+      {loading ? <><span className="sr-only">Đang xử lý: </span>{children}</> : children}
     </button>
   );
 }

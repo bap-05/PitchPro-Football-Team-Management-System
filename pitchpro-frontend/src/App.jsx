@@ -17,13 +17,15 @@ import { NotificationsPage } from './pages/NotificationsPage';
 import { AdminPage } from './pages/AdminPage';
 
 function ProtectedRoute({ children }) {
-  const { currentUser } = usePitchPro();
+  const { currentUser, dataLoading, dataError, reloadData } = usePitchPro();
   if (!currentUser) {
     return <Navigate to="/login" replace />;
   }
   if (currentUser.mustChangePassword) {
     return <Navigate to="/change-password" replace />;
   }
+  if (dataLoading) return <div className="p-8 text-center">?ang t?i d? li?u...</div>;
+  if (dataError) return <div className="p-8 text-center" role="alert"><p>{dataError}</p><button type="button" onClick={reloadData} className="mt-3 text-emerald-600 underline">Th? l?i</button></div>;
   return children;
 }
 
@@ -36,7 +38,8 @@ function ChangePasswordGuard({ children }) {
 }
 
 function AppRoutes() {
-  const { currentUser } = usePitchPro();
+  const { currentUser, authLoading } = usePitchPro();
+  if (authLoading) return <div className="p-8 text-center">?ang ki?m tra phi?n ??ng nh?p...</div>;
 
   return (
     <Routes>

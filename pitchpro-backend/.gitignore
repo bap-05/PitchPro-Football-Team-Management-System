@@ -3,6 +3,7 @@ node_modules/
 
 # Biến môi trường bảo mật (MongoDB URI, JWT Secret, Cloudinary API Key)
 .env
+.env.migration
 
 # Logs
 logs/

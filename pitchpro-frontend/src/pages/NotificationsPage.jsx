@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Bell, CheckCheck, ExternalLink } from 'lucide-react';
 import { usePitchPro } from '../context/contexts';
 import { Button } from '../components/ui/Button';
 import { Card, CardContent } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { EmptyState } from '../components/ui/Feedback';
+import { Modal } from '../components/ui/Modal';
 import { formatDateTime } from '../utils/format';
 
 export function NotificationsPage() {
@@ -15,7 +16,15 @@ export function NotificationsPage() {
     currentUser,
     markNotificationRead,
     markAllNotificationsRead,
+    refreshNotificationTarget,
+    unreadNotificationCount,
+    notificationCursor,
+    loadingNotifications,
+    loadMoreNotifications,
   } = usePitchPro();
+  const navigate = useNavigate();
+  const [openingId, setOpeningId] = useState(null);
+  const [trainingDetails, setTrainingDetails] = useState(null);
 
   const [filter, setFilter] = useState('ALL');
 
@@ -26,13 +35,11 @@ export function NotificationsPage() {
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   }, [notifications, currentUser?._id, filter]);
 
-  const unreadCount = notifications.filter(
-    (n) => n.recipientId === currentUser?._id && !n.readAt
-  ).length;
+  const unreadCount = unreadNotificationCount;
 
   const getTargetLink = (noti) => {
     if (noti.entityType === 'MATCH') return `/matches/${noti.entityId}`;
-    if (noti.entityType === 'TRAINING') return '/trainings';
+    if (noti.entityType === 'TRAINING') return `/trainings?session=${encodeURIComponent(noti.entityId)}`;
     return '/';
   };
 
@@ -98,14 +105,14 @@ export function NotificationsPage() {
                 key={n._id}
                 className={
                   isUnread
-                    ? 'border-emerald-300 bg-emerald-50/30 dark:border-emerald-800/70 dark:bg-emerald-950/20'
-                    : ''
+                    ? 'notification-card border-emerald-300 bg-emerald-50/30 dark:border-emerald-800/70 dark:bg-emerald-950/20'
+                    : 'notification-card'
                 }
               >
                 <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      {isUnread && <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />}
+                      {isUnread && <span className="notification-dot h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />}
                       <Badge tone="slate">{n.entityType}</Badge>
                       <span className="font-mono text-[11px] text-slate-400">
                         {formatDateTime(n.createdAt, team.timezone)}
@@ -129,10 +136,11 @@ export function NotificationsPage() {
                     )}
                     <Link
                       to={getTargetLink(n)}
-                      onClick={() => markNotificationRead(n._id)}
+                      onClick={async (event) => { event.preventDefault(); if (openingId) return; setOpeningId(n._id); try { const target = await refreshNotificationTarget(n); if (target) { await markNotificationRead(n._id); if (target.training) setTrainingDetails(target.training); else navigate(getTargetLink(n)); } } finally { setOpeningId(null); } }}
+                      aria-busy={openingId === n._id}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-emerald-400"
                     >
-                      Xem chi tiết
+                      {openingId === n._id ? 'Đang tải...' : 'Xem chi tiết'}
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     </Link>
                   </div>
@@ -142,6 +150,10 @@ export function NotificationsPage() {
           })}
         </div>
       )}
+      {notificationCursor && <div className="flex justify-center"><Button variant="secondary" onClick={loadMoreNotifications} loading={loadingNotifications}>Tải thêm thông báo</Button></div>}
+      <Modal open={Boolean(trainingDetails)} onClose={() => setTrainingDetails(null)} title="Thông tin buổi tập">
+        {trainingDetails && <div className="space-y-2 text-sm text-slate-700 dark:text-slate-300"><p className="font-semibold">{trainingDetails.title}</p><p>Thời gian: {formatDateTime(trainingDetails.startsAt, team.timezone)} – {formatDateTime(trainingDetails.endsAt, team.timezone)}</p><p>Địa điểm: {trainingDetails.venue}</p><p>Trạng thái: {trainingDetails.status === 'CANCELLED' ? 'Đã hủy' : 'Đã cập nhật danh sách tham gia'}</p></div>}
+      </Modal>
     </div>
   );
 }

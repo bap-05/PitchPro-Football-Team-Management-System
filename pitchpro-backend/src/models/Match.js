@@ -65,6 +65,8 @@ const matchSchema = new mongoose.Schema(
       default: 'DRAFT',
       index: true,
     },
+    resultVersion: { type: Number, default: 0, min: 0 },
+    scheduleRevision: { type: Number, default: 0, min: 0 },
     scoreFor: {
       type: Number,
       default: null, // Null when unentered or match not played

@@ -23,6 +23,7 @@ const starterSchema = new mongoose.Schema(
 
 const substituteSchema = new mongoose.Schema(
   {
+    benchSlot: { type: Number, min: 0, default: null },
     playerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Player',
@@ -97,6 +98,7 @@ const lineupSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    editVersion: { type: Number, default: 0, min: 0 },
   },
   {
     timestamps: true,
