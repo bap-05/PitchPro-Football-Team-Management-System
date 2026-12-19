@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { TeamInvitations } from '../components/TeamInvitations';
+import { SystemAdminPage } from './SystemAdminPage';
 import {
   Users,
   Shield,
@@ -17,7 +19,8 @@ import {
   Save,
   Sparkles,
 } from 'lucide-react';
-import { usePitchPro } from '../context/contexts';
+import { usePitchPro, useToast } from '../context/contexts';
+import { apiClient } from '../api/client';
 import { Button } from '../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -27,8 +30,13 @@ import { ConfirmDialog, Modal } from '../components/ui/Modal';
 import { formatDate, formatDateTime } from '../utils/format';
 
 export function AdminPage() {
+  const { addToast } = useToast();
+  const [profileTarget, setProfileTarget] = useState(null);
+  const [profileForm, setProfileForm] = useState({ fullName: '', email: '' });
   const {
     isAdmin,
+    isManager,
+    reloadData,
     team,
     seasons,
     users,
@@ -68,7 +76,7 @@ export function AdminPage() {
   const [userModal, setUserModal] = useState(false);
   const [newCredentials, setNewCredentials] = useState(null);
   const [accessTarget, setAccessTarget] = useState(null);
-  const [accessForm, setAccessForm] = useState({ role: 'MANAGER', playerId: '' });
+  const [accessForm, setAccessForm] = useState({ role: isAdmin ? 'MANAGER' : 'PLAYER', playerId: '' });
   const [resetTarget, setResetTarget] = useState(null);
   const [accountBusy, setAccountBusy] = useState(false);
   const [creatingUser, setCreatingUser] = useState(false);
@@ -77,7 +85,7 @@ export function AdminPage() {
   const [userForm, setUserForm] = useState({
     email: '',
     fullName: '',
-    role: 'MANAGER',
+    role: isAdmin ? 'MANAGER' : 'PLAYER',
     playerId: players.find((p) => !p.archivedAt)?._id || '',
   });
 
@@ -97,12 +105,12 @@ export function AdminPage() {
     reason: '',
   });
 
-  if (!isAdmin) {
+  if (!isAdmin && !isManager) {
     return (
       <EmptyState
         icon={Lock}
         title="Truy cập bị từ chối (403)"
-        description="Khu vực Quản trị hệ thống chỉ dành riêng cho vai trò Admin (Mục 2.1)."
+        description="Khu vực này dành cho ADMIN hệ thống hoặc MANAGER của đội đang chọn."
       />
     );
   }
@@ -111,18 +119,18 @@ export function AdminPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-slate-100">
-          Quản trị hệ thống
+          {isAdmin ? 'Quản trị hệ thống' : 'Quản lý đội bóng'}
         </h1>
         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-          Quản lý tài khoản, cấu hình đội bóng, vòng đời mùa giải, án treo giò và nhật ký thay đổi.
+          {isAdmin ? 'Quản lý tất cả tài khoản, đội bóng và nhật ký hệ thống. Mùa giải và án treo giò áp dụng cho đội đang chọn.' : 'Quản lý tài khoản cầu thủ, cấu hình đội bóng, mùa giải, án treo giò và nhật ký của đội mình.'}
         </p>
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
+      <nav aria-label="Các mục quản trị" className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
         {[
           { id: 'users', label: 'Tài khoản', icon: Users },
-          { id: 'team', label: 'Đội bóng', icon: Shield },
+          { id: 'team', label: isAdmin ? 'Quản lý đội' : 'Đội bóng', icon: Shield },
           { id: 'seasons', label: 'Mùa giải', icon: CalendarRange },
           { id: 'suspensions', label: 'Án treo giò', icon: ShieldAlert },
           { id: 'audit', label: 'Nhật ký thay đổi', icon: FileClock },
@@ -144,13 +152,15 @@ export function AdminPage() {
             </button>
           );
         })}
-      </div>
+      </nav>
 
       {/* TAB 1: USERS */}
-      {tab === 'users' && (
+      {!seasons.length && (!isAdmin || tab === 'seasons') && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"><p>Đội mới chưa có mùa giải. Tạo mùa giải để thêm cầu thủ và lập lịch thi đấu.</p><Button size="sm" onClick={() => setSeasonModal(true)}>Tạo mùa giải đầu tiên</Button></div>}
+      {isAdmin && ['users', 'team', 'audit'].includes(tab) && <SystemAdminPage key={tab} embedded section={{ users: 'users', team: 'teams', audit: 'logs' }[tab]} />}
+      {!isAdmin && tab === 'users' && (
         <Card className="overflow-hidden">
           <CardHeader>
-            <CardTitle>Tài khoản nội bộ ({users.length})</CardTitle>
+            <CardTitle>Thành viên đội {team.name} ({users.length})</CardTitle>
             <Button size="sm" onClick={() => setUserModal(true)}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               Tạo tài khoản
@@ -191,6 +201,7 @@ export function AdminPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right">
+                        <Button variant="secondary" size="sm" onClick={() => { setProfileTarget(u); setProfileForm({ fullName: u.fullName, email: u.email }); }}>Sửa tài khoản</Button>{' '}
                         <Button variant="secondary" size="sm" onClick={() => { setAccessTarget(u); setAccessForm({ role: u.role, playerId: u.playerId || '' }); }}>Sửa quyền</Button>{' '}
                         <Button variant="secondary" size="sm" onClick={() => setResetTarget(u)}>Đặt lại MK</Button>{' '}
                         <Button
@@ -211,7 +222,7 @@ export function AdminPage() {
                           )}
                         </Button>
                         <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(u)}>
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Xóa
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Gỡ khỏi đội
                         </Button>
                       </td>
                     </tr>
@@ -220,11 +231,12 @@ export function AdminPage() {
               </tbody>
             </table>
           </div>
+          <TeamInvitations />
         </Card>
       )}
 
       {/* TAB 2: TEAM */}
-      {tab === 'team' && (
+      {!isAdmin && tab === 'team' && (
         <div className="admin-team-layout grid gap-5 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:items-start">
           <section aria-label="Xem trước đội bóng" className="overflow-hidden rounded-2xl border border-emerald-100 bg-white shadow-sm dark:border-emerald-900/60 dark:bg-slate-900">
             <div className="relative overflow-hidden bg-gradient-to-br from-emerald-800 via-emerald-700 to-teal-600 px-6 pb-16 pt-6 text-white sm:px-8">
@@ -392,7 +404,7 @@ export function AdminPage() {
       )}
 
       {/* TAB 5: AUDIT LOGS */}
-      {tab === 'audit' && (
+      {!isAdmin && tab === 'audit' && (
         <Card className="overflow-hidden">
           <CardHeader>
             <CardTitle>Nhật ký thay đổi hệ thống (Chỉ đọc - FR-N03)</CardTitle>
@@ -440,13 +452,26 @@ export function AdminPage() {
       )}
 
       {/* Create User Modal */}
+      <Modal open={Boolean(profileTarget)} onClose={() => !accountBusy && setProfileTarget(null)} title="Sửa tài khoản cầu thủ">
+        <form className="space-y-4" onSubmit={async (e) => {
+          e.preventDefault(); setAccountBusy(true);
+          try { await apiClient.put(`/admin/users/${profileTarget._id}/profile`, { ...profileForm, membershipVersion: profileTarget.membershipVersion, identityVersion: profileTarget.version }); setProfileTarget(null); reloadData(); addToast('Đã lưu thông tin tài khoản.', 'success'); }
+          catch (error) { addToast(error.response?.data?.error?.message || 'Không lưu được tài khoản.', 'error'); }
+          finally { setAccountBusy(false); }
+        }}>
+          <Field label="Họ tên" required><Input required minLength={2} maxLength={100} value={profileForm.fullName} onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })} /></Field>
+          <Field label="Email" required><Input required type="email" value={profileForm.email} onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })} /></Field>
+          <p className="text-xs text-slate-500">Tài khoản dùng chung nhiều đội cần ADMIN hệ thống sửa thông tin đăng nhập.</p>
+          <Button type="submit" loading={accountBusy}>Lưu thông tin</Button>
+        </form>
+      </Modal>
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        title="Xóa tài khoản"
-        description={`Bạn có chắc muốn xóa tài khoản ${deleteTarget?.email || ''}? Tài khoản sẽ không thể đăng nhập.`}
-        impactNotice="Các phiên đăng nhập sẽ bị thu hồi. Hồ sơ cầu thủ và lịch sử hoạt động vẫn được giữ lại."
-        confirmLabel="Xóa tài khoản"
+        title="Gỡ thành viên khỏi đội"
+        description={`Gỡ ${deleteTarget?.email || ''} khỏi đội ${team.name}?`}
+        impactNotice="Thành viên sẽ mất quyền truy cập đội này. Tài khoản, các đội khác và lịch sử hoạt động vẫn được giữ lại."
+        confirmLabel="Gỡ khỏi đội"
         loading={deletingUser}
         onConfirm={async () => {
           if (!deleteTarget || deletingUser) return;
@@ -458,8 +483,8 @@ export function AdminPage() {
       />
       <Modal open={Boolean(accessTarget)} onClose={() => setAccessTarget(null)} title="Sửa quyền tài khoản">
         <form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); setAccountBusy(true); try { const result = await updateUserAccess(accessTarget._id, accessForm); if (result.ok) setAccessTarget(null); } finally { setAccountBusy(false); } }}>
-          <p className="text-sm">{accessTarget?.email}. Tài khoản được sửa sẽ cần đăng nhập lại.</p>
-          <Field label="Vai trò" required><Select value={accessForm.role} onChange={(e) => setAccessForm({ ...accessForm, role: e.target.value })}><option value="ADMIN">ADMIN</option><option value="MANAGER">MANAGER</option><option value="PLAYER">PLAYER</option></Select></Field>
+          <p className="text-sm">{accessTarget?.email}. Quyền này chỉ áp dụng trong đội đang chọn.</p>
+          <Field label="Vai trò" required><Select value={accessForm.role} onChange={(e) => setAccessForm({ ...accessForm, role: e.target.value })}>{isAdmin && <option value="MANAGER">MANAGER</option>}<option value="PLAYER">PLAYER</option></Select></Field>
           {accessForm.role === 'PLAYER' && <Field label="Cầu thủ" required><Select required value={accessForm.playerId} onChange={(e) => setAccessForm({ ...accessForm, playerId: e.target.value })}><option value="">Chọn cầu thủ</option>{players.filter((p) => !p.archivedAt).map((p) => <option key={p._id} value={p._id}>{p.fullName}</option>)}</Select></Field>}
           <Button type="submit" loading={accountBusy} disabled={accountBusy}>Lưu quyền</Button>
         </form>
@@ -476,7 +501,7 @@ export function AdminPage() {
             if (result) {
               setNewCredentials(result);
               setUserModal(false);
-              setUserForm({ email: '', fullName: '', role: 'MANAGER', playerId: players.find((p) => !p.archivedAt)?._id || '' });
+              setUserForm({ email: '', fullName: '', role: isAdmin ? 'MANAGER' : 'PLAYER', playerId: players.find((p) => !p.archivedAt)?._id || '' });
             }
           }}
           className="space-y-4"
@@ -499,8 +524,8 @@ export function AdminPage() {
               value={userForm.role}
               onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}
             >
-              <option value="ADMIN">ADMIN</option>
-              <option value="MANAGER">MANAGER</option>
+
+              {isAdmin && <option value="MANAGER">MANAGER</option>}
               <option value="PLAYER">PLAYER</option>
             </Select>
           </Field>
@@ -644,4 +669,3 @@ export function AdminPage() {
     </div>
   );
 }
-

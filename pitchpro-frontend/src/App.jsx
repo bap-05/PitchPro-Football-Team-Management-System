@@ -15,17 +15,21 @@ import { MatchDetailPage } from './pages/MatchDetailPage';
 import { TrainingsPage } from './pages/TrainingsPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { AdminPage } from './pages/AdminPage';
+import { TeamsPage } from './pages/TeamsPage';
+import { SystemAdminPage } from './pages/SystemAdminPage';
 
 function ProtectedRoute({ children }) {
-  const { currentUser, dataLoading, dataError, reloadData } = usePitchPro();
+  const { currentUser, dataLoading, dataError, reloadData, selectedTeamId, teamsLoaded } = usePitchPro();
   if (!currentUser) {
     return <Navigate to="/login" replace />;
   }
   if (currentUser.mustChangePassword) {
     return <Navigate to="/change-password" replace />;
   }
-  if (dataLoading) return <div className="p-8 text-center">?ang t?i d? li?u...</div>;
-  if (dataError) return <div className="p-8 text-center" role="alert"><p>{dataError}</p><button type="button" onClick={reloadData} className="mt-3 text-emerald-600 underline">Th? l?i</button></div>;
+  if (!teamsLoaded) return <div className="p-8 text-center">Đang tải đội bóng…</div>;
+  if (!selectedTeamId) return <Navigate to="/teams" replace />;
+  if (dataLoading) return <div className="p-8 text-center">Đang tải dữ liệu…</div>;
+  if (dataError) return <div className="p-8 text-center" role="alert"><p>{dataError}</p><button type="button" onClick={reloadData} className="mt-3 text-emerald-600 underline">Thử lại</button><a href="/teams" className="ml-4 text-emerald-600 underline">Chọn đội khác</a></div>;
   return children;
 }
 
@@ -39,10 +43,12 @@ function ChangePasswordGuard({ children }) {
 
 function AppRoutes() {
   const { currentUser, authLoading } = usePitchPro();
-  if (authLoading) return <div className="p-8 text-center">?ang ki?m tra phi?n ??ng nh?p...</div>;
+  if (authLoading) return <div className="p-8 text-center">Đang kiểm tra phiên đăng nhập…</div>;
 
   return (
     <Routes>
+      <Route path="/system" element={!currentUser ? <Navigate to="/login" replace /> : currentUser.mustChangePassword ? <Navigate to="/change-password" replace /> : <SystemAdminPage />} />
+      <Route path="/teams" element={!currentUser ? <Navigate to="/login" replace /> : currentUser.mustChangePassword ? <Navigate to="/change-password" replace /> : <TeamsPage />} />
       <Route
         path="/login"
         element={currentUser && !currentUser.mustChangePassword ? <Navigate to="/" replace /> : <LoginPage />}

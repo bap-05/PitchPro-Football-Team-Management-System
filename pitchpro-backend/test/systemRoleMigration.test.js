@@ -1,0 +1,24 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const path = require('node:path');
+const mongoose = require('mongoose');
+const { User } = require('../src/models');
+const { migrateSystemRoles } = require('../src/scripts/migrateSystemRoles');
+test('platform role migration is explicit, backed up and never promotes new team admins', async (t) => {
+  const dbName = `pitchpro_test_${crypto.randomBytes(8).toString('hex')}`;
+  await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27180/?replicaSet=tenantTestRs', { dbName });
+  t.after(async () => { assert.match(mongoose.connection.name, /^pitchpro_test_[a-f0-9]{16}$/); await mongoose.connection.dropDatabase(); await mongoose.disconnect(); });
+  const adminId = new mongoose.Types.ObjectId(), managerId = new mongoose.Types.ObjectId();
+  await User.collection.insertMany([{ _id: adminId, email: 'legacy-admin@test.local', role: 'ADMIN', status: 'ACTIVE', version: 0 }, { _id: managerId, email: 'legacy-manager@test.local', role: 'MANAGER', status: 'ACTIVE', version: 0 }]);
+  const normal = await User.create({ email: 'new-admin@test.local', role: 'ADMIN', passwordHash: 'unused-test-hash' });
+  const options = { backupRoot: path.resolve(__dirname, '../../.tenant-artifacts/role-backups') };
+  assert.equal((await migrateSystemRoles(options)).pending, 2);
+  assert.equal((await User.collection.findOne({ _id: adminId })).systemRole, undefined);
+  const result = await migrateSystemRoles({ ...options, apply: true });
+  assert.equal(result.administrators, 1); assert.equal(result.migrated, 2);
+  assert.equal((await User.findById(adminId)).systemRole, 'ADMIN');
+  assert.equal((await User.findById(managerId)).systemRole, 'USER');
+  assert.equal((await User.findById(normal._id)).systemRole, 'USER');
+  assert.equal((await migrateSystemRoles({ ...options, apply: true })).pending, 0);
+});

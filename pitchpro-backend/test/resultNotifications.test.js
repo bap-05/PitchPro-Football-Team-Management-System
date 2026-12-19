@@ -1,3 +1,4 @@
+const TeamMembership = require('../src/models/TeamMembership');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -22,7 +23,7 @@ test('completed draft results produce one personal reminder and reopening makes 
   const base = `http://127.0.0.1:${server.address().port}/api/v1`;
   const password = 'initialPassword123';
   const hash = await User.hashPassword(password);
-  await User.create([{ email: 'admin@test.local', passwordHash: hash, role: 'ADMIN' }, { email: 'player@test.local', passwordHash: hash, role: 'PLAYER' }]);
+  await User.create([{ email: 'admin@test.local', passwordHash: hash, role: 'ADMIN', systemRole: 'ADMIN' }, { email: 'player@test.local', passwordHash: hash, role: 'PLAYER' }]);
   async function login(email) {
     const response = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
     assert.equal(response.status, 200);
@@ -30,7 +31,9 @@ test('completed draft results produce one personal reminder and reopening makes 
   }
   const admin = await login('admin@test.local');
   const player = await login('player@test.local');
-  const team = await Team.create({ name: 'Test FC' });
+  const team = await Team.create({ name: 'Test FC', tenantSchemaVersion: 1 });
+  for (const user of await User.find()) await TeamMembership.create({ teamId: team._id, userId: user._id, role: user.role });
+  admin['X-Team-Id'] = String(team._id); player['X-Team-Id'] = String(team._id);
   const season = await Season.create({ teamId: team._id, name: 'Test season', startDate: new Date('2026-01-01'), endDate: new Date('2026-12-31'), status: 'ACTIVE' });
   const match = await Match.create({ teamId: team._id, seasonId: season._id, opponent: 'Test opponent', competition: 'Friendly', scheduledAt: new Date(), venue: 'Test field', status: 'COMPLETED', resultState: 'DRAFT' });
   async function notifications(headers) {

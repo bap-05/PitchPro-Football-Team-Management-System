@@ -3,6 +3,8 @@ const cors = require('cors');
 const morgan = require('morgan');
 const mongoose = require('mongoose');
 const path = require('path');
+const { requireTeamMembership } = require('./middleware/teamIsolation');
+const { authenticate, requireReadyUser } = require('./middleware/auth');
 
 const app = express();
 
@@ -32,6 +34,9 @@ app.get('/api/v1/health', (req, res) => {
 });
 
 app.use('/api/v1/auth', require('./routes/auth'));
+app.use('/api/v1/system', require('./routes/system'));
+app.use('/api/v1/teams', require('./routes/teams'));
+app.use(['/api/v1/bootstrap', '/api/v1/notifications', '/api/v1/players', '/api/v1/trainings', '/api/v1/tactics', '/api/v1/admin', '/api/v1/matches'], authenticate, requireReadyUser, requireTeamMembership());
 app.use('/api/v1/bootstrap', require('./routes/bootstrap'));
 app.use('/api/v1/notifications', require('./routes/notifications'));
 app.use('/api/v1/players', require('./routes/players'));

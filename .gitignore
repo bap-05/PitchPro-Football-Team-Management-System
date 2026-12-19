@@ -1,0 +1,4 @@
+.tenant-test-*/
+.tenant-tools/
+.tenant-artifacts/
+**/tenant-*-results.log

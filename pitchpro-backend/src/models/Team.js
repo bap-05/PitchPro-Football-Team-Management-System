@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 
 const teamSchema = new mongoose.Schema(
   {
+    deletedAt: { type: Date, default: null },
+    tenantSchemaVersion: { type: Number, default: 0 },
     name: {
       type: String,
       required: [true, 'Team name is required'],

@@ -1,6 +1,8 @@
 const User = require('./User');
 const RefreshSession = require('./RefreshSession');
 const Team = require('./Team');
+const TeamMembership = require('./TeamMembership');
+const TeamInvitation = require('./TeamInvitation');
 const Season = require('./Season');
 const Player = require('./Player');
 const SeasonRegistration = require('./SeasonRegistration');
@@ -21,6 +23,8 @@ const models = {
   User,
   RefreshSession,
   Team,
+  TeamMembership,
+  TeamInvitation,
   Season,
   Player,
   SeasonRegistration,

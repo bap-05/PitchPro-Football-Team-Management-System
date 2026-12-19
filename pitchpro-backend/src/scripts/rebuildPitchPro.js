@@ -30,7 +30,7 @@ async function main() {
       const create = async (Model, value) => (await Model.create([value], { session }))[0];
       const team = await create(Team, { name: 'PitchPro FC', timezone: 'Asia/Ho_Chi_Minh', defaultVenue: 'Sân vận động PitchPro' });
       const season = await create(Season, { teamId: team._id, name: 'Mùa giải 2026', startDate: '2026-01-01T00:00:00.000Z', endDate: '2026-12-31T23:59:59.999Z', status: 'ACTIVE' });
-      const admin = await create(User, { fullName: 'Quản trị viên', email: 'admin@pitchpro.local', passwordHash, role: 'ADMIN', mustChangePassword: true });
+      const admin = await create(User, { fullName: 'Quản trị viên', email: 'admin@pitchpro.local', passwordHash, role: 'ADMIN', systemRole: 'ADMIN', mustChangePassword: true });
       await create(User, { fullName: 'Lê Gia Anh Quân', email: 'kenleadmin@pitchpro.com', passwordHash, role: 'MANAGER', mustChangePassword: true });
       const byNumber = new Map();
       for (const [fullName, dob, position, preferredFoot, shirtNumber] of roster) {

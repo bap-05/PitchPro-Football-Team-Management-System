@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const notificationJobSchema = new mongoose.Schema(
   {
+    teamId: { type: mongoose.Schema.Types.ObjectId, ref: 'Team', index: true },
     entityType: {
       type: String,
       required: true,

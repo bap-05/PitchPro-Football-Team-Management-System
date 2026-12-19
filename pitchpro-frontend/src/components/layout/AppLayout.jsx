@@ -11,8 +11,8 @@ import { cn, getInitials } from '../../utils/format';
 export function AppLayout() {
   const { theme, toggleTheme } = useTheme();
   const {
-    team, seasons, selectedSeasonId, setSelectedSeasonId, selectedSeason,
-    currentUser, logout, notifications, unreadNotificationCount, isAdmin,
+    team, teams, selectTeam, selectedTeamId, seasons, selectedSeasonId, setSelectedSeasonId, selectedSeason,
+    currentUser, logout, notifications, unreadNotificationCount, isAdmin, isManager,
   } = usePitchPro();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [headerCompact, setHeaderCompact] = useState(false);
@@ -93,7 +93,7 @@ export function AppLayout() {
     { to: '/matches', label: 'Trận đấu', icon: CalendarDays },
     { to: '/trainings', label: 'Lịch tập', icon: Dumbbell },
     { to: '/notifications', label: 'Thông báo', icon: Bell, badge: unreadCount },
-    ...(isAdmin ? [{ to: '/admin', label: 'Quản trị', icon: Settings }] : []),
+    ...((isAdmin || isManager) ? [{ to: '/admin', label: 'Quản trị', icon: Settings }] : []),
   ];
 
   const handleLogout = async () => {
@@ -119,7 +119,9 @@ export function AppLayout() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-2">
+            <label className="sr-only" htmlFor="team-selector">Chọn đội bóng</label>
+            <select id="team-selector" value={selectedTeamId} onChange={(e) => { const entry = teams.find((t) => t._id === e.target.value); if (entry && selectTeam(entry)) navigate('/'); }} className="h-9 max-w-40 rounded-lg border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900">{teams.map((entry) => <option key={entry._id} value={entry._id}>{entry._id === team._id ? team.name : entry.name}</option>)}</select>
             <span className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-emerald-600 dark:border-slate-800 dark:text-emerald-400">{currentUser?.role}</span>
             <button type="button" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer">
               {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" /> : <Moon className="h-4 w-4 text-slate-700" aria-hidden="true" />}
@@ -144,6 +146,7 @@ export function AppLayout() {
           <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
             <label htmlFor="global-season-select" className="sr-only">Chọn mùa giải</label>
             <select id="global-season-select" value={selectedSeasonId} onChange={(e) => setSelectedSeasonId(e.target.value)} className="h-9 max-w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 cursor-pointer">
+              {!seasons.length && <option value="">Chưa có mùa giải</option>}
               {seasons.map((s) => <option key={s._id} value={s._id}>{s.name} ({s.status})</option>)}
             </select>
             {selectedSeason?.status === 'CLOSED' && <Badge tone="amber"><Lock className="h-3 w-3" aria-hidden="true" />Đã đóng (Chỉ xem)</Badge>}
@@ -156,9 +159,8 @@ export function AppLayout() {
         </nav>
       </header>
       <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
-        <div className="route-enter" key={location.pathname}><Outlet /></div>
+        <div className="route-enter" key={`${selectedTeamId}:${location.pathname}`}><Outlet /></div>
       </main>
     </div>
   );
 }
-

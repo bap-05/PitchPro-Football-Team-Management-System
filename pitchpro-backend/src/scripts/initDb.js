@@ -42,7 +42,7 @@ const initDatabase = async () => {
     adminUser = await User.create({
       email: adminEmail,
       passwordHash,
-      role: 'ADMIN',
+      role: 'ADMIN', systemRole: 'ADMIN',
       status: 'ACTIVE',
       mustChangePassword: true, // Must change on first login as per spec
     });

@@ -1,5 +1,7 @@
 # PitchPro — Tài liệu yêu cầu và thiết kế hệ thống
 
+> **Bản triển khai nhiều đội:** Xem [hướng dẫn tạo/chọn đội, quản lý thành viên, chuyển dữ liệu và kiểm thử cách ly](MULTI_TEAM.md). Phần đặc tả gốc bên dưới mô tả phạm vi ban đầu một đội; bản triển khai hiện tại dùng quyền thành viên và dữ liệu riêng theo từng đội.
+
 - **Phiên bản:** 1.3 — bổ sung chuẩn hóa hệ thống thiết kế giao diện (Design System & UI Vibe).
 - **Ngày cập nhật:** 31/10/2026.
 - **Sản phẩm:** Ứng dụng web quản lý đội bóng, cầu thủ, đội hình, trận đấu và lịch tập.
