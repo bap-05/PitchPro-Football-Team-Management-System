@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const auditLogSchema = new mongoose.Schema(
   {
+    teamId: { type: mongoose.Schema.Types.ObjectId, ref: 'Team', index: true },
     actorId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -41,6 +42,7 @@ const auditLogSchema = new mongoose.Schema(
 );
 
 auditLogSchema.index({ entityType: 1, entityId: 1, createdAt: -1 });
+auditLogSchema.index({ teamId: 1, createdAt: -1 });
 
 const AuditLog = mongoose.model('AuditLog', auditLogSchema);
 module.exports = AuditLog;

@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const notificationSchema = new mongoose.Schema(
   {
+    teamId: { type: mongoose.Schema.Types.ObjectId, ref: 'Team', index: true },
     recipientId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -51,6 +52,8 @@ notificationSchema.index({ recipientId: 1, deduplicationKey: 1 }, { unique: true
 
 // Query notifications by recipient sorted by creation time
 notificationSchema.index({ recipientId: 1, createdAt: -1 });
+notificationSchema.index({ teamId: 1, recipientId: 1, createdAt: -1, _id: -1 });
+notificationSchema.index({ teamId: 1, recipientId: 1, readAt: 1 });
 
 const Notification = mongoose.model('Notification', notificationSchema);
 module.exports = Notification;

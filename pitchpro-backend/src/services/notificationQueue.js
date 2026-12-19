@@ -1,8 +1,10 @@
 const { Notification, NotificationJob } = require('../models');
+const { teamRecipients } = require('./teamMembers');
 
-async function enqueueNotification(session, { recipients, type, entityType, entityId, title, content }) {
+async function enqueueNotification(session, { teamId, recipients, type, entityType, entityId, title, content }) {
+  if (!teamId) throw new Error('Notification requires a team');
   if (!recipients.length) return;
-  await new NotificationJob({ recipientIds: recipients.map((u) => u._id), type, entityType, entityId, title, content }).save({ session });
+  await new NotificationJob({ teamId, recipientIds: recipients.map((u) => u._id), type, entityType, entityId, title, content }).save({ session });
 }
 
 async function processNotificationJobs() {
@@ -17,9 +19,10 @@ async function processNotificationJobs() {
     );
     if (!job) break;
     try {
-      for (const recipientId of job.recipientIds) {
+      const recipients = await teamRecipients(job.teamId, { userId: { $in: job.recipientIds } });
+      for (const { _id: recipientId } of recipients) {
         const deduplicationKey = `job:${job._id}`;
-        await Notification.updateOne({ recipientId, deduplicationKey }, { $setOnInsert: {
+        await Notification.updateOne({ teamId: job.teamId, recipientId, deduplicationKey }, { $setOnInsert: {
           recipientId, deduplicationKey, type: job.type, entityType: job.entityType,
           entityId: job.entityId, title: job.title, content: job.content,
         } }, { upsert: true });

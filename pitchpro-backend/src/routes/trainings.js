@@ -1,3 +1,4 @@
+const { teamRecipients } = require('../services/teamMembers');
 const express = require('express');
 const mongoose = require('mongoose');
 const { TrainingSession, Attendance, Season, SeasonRegistration, Player, Match, AuditLog, User } = require('../models');
@@ -9,8 +10,8 @@ const validId = (id) => mongoose.isValidObjectId(id);
 const states = ['UNMARKED', 'PRESENT', 'LATE', 'EXCUSED', 'ABSENT'];
 router.use(authenticate, requireReadyUser, requireRole('ADMIN', 'MANAGER'));
 
-async function lockedSeason(id, session, activeOnly = false) {
-  const season = await Season.findOneAndUpdate({ _id: id, status: activeOnly ? 'ACTIVE' : { $in: ['ACTIVE', 'PLANNED'] } }, { $inc: { version: 1 } }, { session, returnDocument: 'after' });
+async function lockedSeason(id, teamId, session, activeOnly = false) {
+  const season = await Season.findOneAndUpdate({ _id: id, teamId, status: activeOnly ? 'ACTIVE' : { $in: ['ACTIVE', 'PLANNED'] } }, { $inc: { version: 1 } }, { session, returnDocument: 'after' });
   if (!season) throw fail(409, 'SEASON_UNAVAILABLE', 'Mùa giải không tồn tại hoặc không cho phép thao tác.');
   return season;
 }
@@ -20,13 +21,15 @@ async function transaction(work) {
   finally { await session.endSession(); }
 }
 async function audit(user, action, training, session, reason) {
-  await new AuditLog({ actorId: user._id, action, entityType: 'TRAINING', entityId: training._id, reason: reason || null }).save({ session });
+  const season = await Season.findById(training.seasonId).session(session);
+  await new AuditLog({ teamId: season.teamId, actorId: user._id, action, entityType: 'TRAINING', entityId: training._id, reason: reason || null }).save({ session });
 }
 async function notifyPlayers(training, action, session) {
-  const recipients = await User.find({ role: 'PLAYER', status: 'ACTIVE', playerId: { $in: training.participantIds } }).select('_id').session(session).lean();
+  const season = await Season.findById(training.seasonId).session(session);
+  const recipients = await teamRecipients(season.teamId, { role: 'PLAYER', playerId: { $in: training.participantIds } }, session);
   if (!recipients.length) return;
   const type = action === 'PUBLISH_TRAINING' ? 'TRAINING_PUBLISHED' : action === 'UPDATE_TRAINING' ? 'TRAINING_UPDATED' : 'TRAINING_CANCELLED';
-  await enqueueNotification(session, { recipients, type, entityType: 'TRAINING', entityId: training._id, title: action === 'PUBLISH_TRAINING' ? `Lịch tập: ${training.title}` : action === 'UPDATE_TRAINING' ? `Buổi tập đã thay đổi: ${training.title}` : `Đã hủy buổi tập: ${training.title}`, content: training.venue });
+  await enqueueNotification(session, { teamId: season.teamId, recipients, type, entityType: 'TRAINING', entityId: training._id, title: action === 'PUBLISH_TRAINING' ? `Lịch tập: ${training.title}` : action === 'UPDATE_TRAINING' ? `Buổi tập đã thay đổi: ${training.title}` : `Đã hủy buổi tập: ${training.title}`, content: training.venue });
 }
 
 router.post('/', async (req, res, next) => {
@@ -34,7 +37,7 @@ router.post('/', async (req, res, next) => {
     const b = req.body || {}, start = new Date(b.startsAt), end = new Date(b.endsAt);
     if (!validId(b.seasonId) || typeof b.title !== 'string' || !b.title.trim() || typeof b.venue !== 'string' || !b.venue.trim() || !Number.isFinite(+start) || !Number.isFinite(+end) || end <= start || !Array.isArray(b.participantIds) || !b.participantIds.length || b.participantIds.some((id) => !validId(id)) || new Set(b.participantIds).size !== b.participantIds.length) throw fail(400, 'VALIDATION_ERROR', 'Thông tin buổi tập hoặc danh sách cầu thủ không hợp lệ.');
     const training = await transaction(async (session) => {
-      const season = await lockedSeason(b.seasonId, session);
+      const season = await lockedSeason(b.seasonId, req.teamId, session);
       if (start < season.startDate || end > season.endDate) throw fail(400, 'OUTSIDE_SEASON', 'Thời gian buổi tập phải nằm trong mùa giải.');
       const regs = await SeasonRegistration.find({ seasonId: season._id, teamId: season.teamId, status: 'ACTIVE', playerId: { $in: b.participantIds } }).session(session).lean();
       const players = await Player.countDocuments({ _id: { $in: b.participantIds }, archivedAt: null }).session(session);
@@ -59,9 +62,9 @@ router.put('/:id', async (req, res, next) => {
     const training = await transaction(async (session) => {
       const item = await TrainingSession.findById(req.params.id).session(session);
       if (!item) throw fail(404, 'NOT_FOUND', 'Không tìm thấy buổi tập.');
+      const season = await lockedSeason(item.seasonId, req.teamId, session);
       if ((item.scheduleRevision ?? 0) !== b.scheduleRevision) throw fail(409, 'TRAINING_VERSION_CONFLICT', 'Buổi tập đã thay đổi. Hãy tải lại trang trước khi lưu.');
       if (!['DRAFT', 'PUBLISHED'].includes(item.status) || item.attendanceState !== 'OPEN') throw fail(409, 'TRAINING_LOCKED', 'Buổi tập không còn cho phép chỉnh sửa.');
-      const season = await lockedSeason(item.seasonId, session);
       if (start < season.startDate || end > season.endDate) throw fail(400, 'OUTSIDE_SEASON', 'Thời gian buổi tập phải nằm trong mùa giải.');
       const regs = await SeasonRegistration.countDocuments({ seasonId: season._id, teamId: season.teamId, status: 'ACTIVE', playerId: { $in: b.participantIds } }).session(session);
       const count = await Player.countDocuments({ _id: { $in: b.participantIds }, archivedAt: null }).session(session);
@@ -82,8 +85,8 @@ router.put('/:id', async (req, res, next) => {
       await audit(req.user, 'UPDATE_TRAINING', item, session, reason);
       if (removed.length) await Attendance.deleteMany({ trainingSessionId: item._id, playerId: { $in: removed }, status: 'UNMARKED' }).session(session);
       if (changed && item.status === 'PUBLISHED') {
-        const recipients = await User.find({ role: 'PLAYER', status: 'ACTIVE', playerId: { $in: [...oldParticipants, ...b.participantIds] } }).select('_id').session(session).lean();
-        await enqueueNotification(session, { recipients, type: 'TRAINING_UPDATED', entityType: 'TRAINING', entityId: item._id, title: `Buổi tập đã thay đổi: ${item.title}`, content: item.venue });
+        const recipients = await teamRecipients(req.teamId, { role: 'PLAYER', playerId: { $in: [...oldParticipants, ...b.participantIds] } }, session);
+        await enqueueNotification(session, { teamId: req.teamId, recipients, type: 'TRAINING_UPDATED', entityType: 'TRAINING', entityId: item._id, title: `Buổi tập đã thay đổi: ${item.title}`, content: item.venue });
       }
       return item.toObject();
     });
@@ -99,7 +102,7 @@ router.post('/:id/status', async (req, res, next) => {
     const training = await transaction(async (session) => {
       const item = await TrainingSession.findById(req.params.id).session(session);
       if (!item) throw fail(404, 'NOT_FOUND', 'Không tìm thấy buổi tập.');
-      await lockedSeason(item.seasonId, session, status === 'COMPLETED');
+      await lockedSeason(item.seasonId, req.teamId, session, status === 'COMPLETED');
       if (!({ DRAFT: ['PUBLISHED', 'CANCELLED'], PUBLISHED: ['COMPLETED', 'CANCELLED'] }[item.status] || []).includes(status)) throw fail(409, 'INVALID_TRANSITION', 'Không thể chuyển trạng thái buổi tập.');
       const previousStatus = item.status;
       item.status = status; item.scheduleRevision = (item.scheduleRevision ?? 0) + 1; await item.save({ session });
@@ -117,7 +120,7 @@ router.put('/:id/attendance', async (req, res, next) => {
     if (!validId(req.params.id) || !req.body || typeof req.body.attendance !== 'object' || Array.isArray(req.body.attendance) || req.body.attendance === null || (req.body.finalize !== undefined && typeof req.body.finalize !== 'boolean')) throw fail(400, 'VALIDATION_ERROR', 'Dữ liệu điểm danh không hợp lệ.');
     const { training, attendances } = await transaction(async (session) => {
       const item = await TrainingSession.findById(req.params.id).session(session); if (!item) throw fail(404, 'NOT_FOUND', 'Không tìm thấy buổi tập.');
-      await lockedSeason(item.seasonId, session);
+      await lockedSeason(item.seasonId, req.teamId, session);
       if (item.status === 'CANCELLED' || item.attendanceState !== 'OPEN') throw fail(409, 'ATTENDANCE_LOCKED', 'Không thể sửa điểm danh.');
       if ((item.attendanceVersion ?? 0) !== req.body.attendanceVersion) throw fail(409, 'ATTENDANCE_VERSION_CONFLICT', 'Điểm danh đã được thay đổi. Hãy tải lại trang để xem bản mới trước khi lưu.');
       const entries = Object.entries(req.body.attendance), participantIds = new Set(item.participantIds.map(String));
@@ -139,7 +142,7 @@ router.post('/:id/attendance/reopen', async (req, res, next) => {
     if (!validId(req.params.id) || typeof req.body?.reason !== 'string' || req.body.reason.trim().length < 3) throw fail(400, 'VALIDATION_ERROR', 'Cần nhập lý do mở lại điểm danh.');
     const training = await transaction(async (session) => {
       const item = await TrainingSession.findById(req.params.id).session(session); if (!item) throw fail(404, 'NOT_FOUND', 'Không tìm thấy buổi tập.');
-      await lockedSeason(item.seasonId, session, true);
+      await lockedSeason(item.seasonId, req.teamId, session, true);
       if (item.status !== 'COMPLETED' || item.attendanceState !== 'FINALIZED') throw fail(409, 'INVALID_TRANSITION', 'Không thể mở lại điểm danh.');
       item.attendanceState = 'OPEN'; item.attendanceVersion = (item.attendanceVersion ?? 0) + 1; await item.save({ session }); await audit(req.user, 'REOPEN_ATTENDANCE', item, session, req.body.reason.trim()); return item.toObject();
     });

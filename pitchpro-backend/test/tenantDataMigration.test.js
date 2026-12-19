@@ -1,0 +1,35 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const path = require('node:path');
+const fs = require('node:fs/promises');
+const mongoose = require('mongoose');
+const { Team, User, Player, Notification, AuditLog } = require('../src/models');
+const Membership = require('../src/models/TeamMembership');
+const { migrateTenantData } = require('../src/scripts/migrateTenantData');
+
+test('legacy migration preserves IDs and data, creates a backup, and is idempotent', async (t) => {
+  const dbName = `pitchpro_test_${crypto.randomBytes(8).toString('hex')}`;
+  await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27180/?replicaSet=tenantTestRs', { dbName });
+  t.after(async () => { assert.match(mongoose.connection.name, /^pitchpro_test_[a-f0-9]{16}$/); await mongoose.connection.dropDatabase(); await mongoose.disconnect(); });
+  const team = await Team.create({ name: 'Original FC' });
+  const admin = await User.create({ email: 'admin@migration.test', role: 'ADMIN', passwordHash: await User.hashPassword('MigrationPassword123') });
+  const player = await Player.create({ fullName: 'Original Player', dob: '2000-01-01', primaryPosition: 'CM', preferredFoot: 'RIGHT' });
+  const member = await User.create({ email: 'locked@migration.test', role: 'PLAYER', status: 'LOCKED', playerId: player._id, passwordHash: admin.passwordHash });
+  const notification = await Notification.create({ recipientId: admin._id, type: 'TEST', entityType: 'TEAM', entityId: team._id, title: 'Original notice', deduplicationKey: 'old' });
+  const audit = await AuditLog.create({ actorId: admin._id, action: 'OLD_ACTION', entityType: 'TEAM', entityId: team._id });
+  const dry = await migrateTenantData(); assert.equal(dry.dryRun, true); assert.equal(dry.counts.Player, 1); assert.equal(await Membership.countDocuments(), 0);
+  const result = await migrateTenantData({ apply: true, backupDirectory: path.resolve('../.tenant-artifacts/migration-backups') });
+  assert.equal(result.applied, true);
+  assert.ok((await fs.stat(path.join(result.backup, 'users.json'))).size > 0);
+  assert.equal(String((await Player.findById(player._id)).teamId), String(team._id));
+  assert.equal((await Player.findById(player._id)).fullName, 'Original Player');
+  assert.equal((await Notification.findById(notification._id)).title, 'Original notice');
+  assert.equal(String((await AuditLog.findById(audit._id)).teamId), String(team._id));
+  assert.equal((await Membership.findOne({ userId: member._id })).status, 'LOCKED');
+  assert.equal((await User.findById(member._id)).status, 'ACTIVE');
+  assert.equal(await Membership.countDocuments(), 2);
+  assert.deepEqual(await migrateTenantData({ apply: true }), { alreadyMigrated: true });
+  await Team.create({ name: 'Another team' });
+  await assert.rejects(migrateTenantData({ apply: true }), /exactly one/);
+});

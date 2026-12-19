@@ -1,17 +1,18 @@
+const { teamUsers } = require('../services/teamMembers');
 const express = require('express');
 const { Team, Season, Player, SeasonRegistration, PlayerRating, Suspension, TacticTemplate, Match, Lineup, MatchEvent, PlayerMatchStat, TrainingSession, Attendance, Notification, AuditLog, User } = require('../models');
 const { authenticate, requireReadyUser } = require('../middleware/auth');
 const router = express.Router();
 router.get('/', authenticate, requireReadyUser, async (req, res, next) => {
   try {
-    const team = await Team.findOne().lean();
+    const team = await Team.findById(req.teamId).lean();
     if (!team) return res.status(404).json({ error: { code: 'TEAM_NOT_FOUND', message: 'Chưa có đội bóng. Hãy khởi tạo database.' } });
     const seasons = await Season.find({ teamId: team._id }).sort({ startDate: -1 }).lean();
     const seasonIds = seasons.map((s) => s._id);
     const isPlayer = req.user.role === 'PLAYER';
     const selfId = req.user.playerId || null;
     const registrations = await SeasonRegistration.find({ teamId: team._id, seasonId: { $in: seasonIds }, ...(isPlayer ? { status: 'ACTIVE' } : {}) }).lean();
-    const playerQuery = isPlayer ? { _id: { $in: registrations.map((r) => r.playerId) }, archivedAt: null } : {};
+    const playerQuery = isPlayer ? { _id: { $in: registrations.map((r) => r.playerId) }, archivedAt: null, teamId: req.teamId } : { teamId: req.teamId };
     const [allPlayers, ratings, suspensions, tactics, rawMatches, rawTrainings, notifications, users, auditLogs] = await Promise.all([
       Player.find(playerQuery).lean(),
       PlayerRating.find({ seasonId: { $in: seasonIds }, ...(isPlayer ? { playerId: selfId } : {}) }).lean(),
@@ -19,9 +20,9 @@ router.get('/', authenticate, requireReadyUser, async (req, res, next) => {
       TacticTemplate.find({ teamId: team._id }).lean(),
       Match.find({ teamId: team._id, seasonId: { $in: seasonIds }, ...(isPlayer ? { publicationState: 'PUBLISHED' } : {}) }).lean(),
       TrainingSession.find({ seasonId: { $in: seasonIds }, ...(isPlayer ? { participantIds: selfId, status: { $in: ['PUBLISHED', 'COMPLETED'] } } : {}) }).lean(),
-      Notification.find({ recipientId: req.user._id }).sort({ createdAt: -1 }).limit(100).lean(),
-      req.user.role === 'ADMIN' ? User.find({ status: { $ne: 'DELETED' } }).select('-passwordHash -authVersion').lean() : Promise.resolve([]),
-      req.user.role === 'ADMIN' ? AuditLog.find().sort({ createdAt: -1 }).limit(500).lean() : Promise.resolve([]),
+      Notification.find({ teamId: req.teamId, recipientId: req.user._id }).sort({ createdAt: -1 }).limit(100).lean(),
+      ['ADMIN', 'MANAGER'].includes(req.user.role) ? teamUsers(req.teamId) : Promise.resolve([]),
+      ['ADMIN', 'MANAGER'].includes(req.user.role) ? AuditLog.find({ teamId: req.teamId }).sort({ createdAt: -1 }).limit(500).lean() : Promise.resolve([]),
     ]);
     const players = isPlayer ? allPlayers.map((p) => String(p._id) === String(selfId) ? p : ({ _id: p._id, fullName: p.fullName, primaryPosition: p.primaryPosition, avatarUrl: p.avatarUrl })) : allPlayers;
     const matches = rawMatches.map((match) => isPlayer && match.resultState !== 'CONFIRMED' ? { ...match, scoreFor: null, scoreAgainst: null, actualDurationSeconds: null, confirmedBy: null } : match);
@@ -41,8 +42,8 @@ router.get('/', authenticate, requireReadyUser, async (req, res, next) => {
       for (const lineup of safeLineups) for (const member of [...lineup.starters, ...lineup.substitutes]) referencedIds.add(String(member.playerId));
       for (const event of matchEvents) for (const id of [event.playerId, event.assistPlayerId, event.playerOutId, event.playerInId]) if (id) referencedIds.add(String(id));
     }
-    const historicalPlayers = isPlayer ? await Player.find({ _id: { $in: [...referencedIds].filter((id) => !visibleIds.has(id)) } }).select('fullName primaryPosition avatarUrl').lean() : [];
-    return res.json({ team, seasons, players, historicalPlayers, registrations: isPlayer ? registrations.map(({ _id, seasonId, playerId, shirtNumber, status }) => ({ _id, seasonId, playerId, shirtNumber, status })) : registrations, ratings, suspensions, tactics, matches, lineups: safeLineups, matchEvents, playerMatchStats, trainings: rawTrainings, attendances, notifications, users: users.map((u) => ({ ...u, fullName: u.fullName || u.email })), auditLogs });
+    const historicalPlayers = isPlayer ? await Player.find({ teamId: req.teamId, _id: { $in: [...referencedIds].filter((id) => !visibleIds.has(id)) } }).select('fullName primaryPosition avatarUrl').lean() : [];
+    return res.json({ currentUser: { _id: req.user._id, fullName: req.user.fullName || req.user.email, email: req.user.email, role: req.user.role, systemRole: req.user.systemRole || 'USER', playerId: req.user.playerId, mustChangePassword: req.user.mustChangePassword }, team, seasons, players, historicalPlayers, registrations: isPlayer ? registrations.map(({ _id, seasonId, playerId, shirtNumber, status }) => ({ _id, seasonId, playerId, shirtNumber, status })) : registrations, ratings, suspensions, tactics, matches, lineups: safeLineups, matchEvents, playerMatchStats, trainings: rawTrainings, attendances, notifications, users: users.filter((u) => req.user.systemRole === 'ADMIN' || (u.role === 'PLAYER' && u.systemRole !== 'ADMIN')).map((u) => ({ ...u, fullName: u.fullName || u.email })), auditLogs });
   } catch (error) { return next(error); }
 });
 module.exports = router;

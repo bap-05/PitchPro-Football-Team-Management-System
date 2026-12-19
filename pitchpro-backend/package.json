@@ -5,6 +5,11 @@
   "main": "server.js",
   "scripts": {
     "test": "node --test",
+    "test:teams:browser": "node e2e/teams.cjs",
+    "migrate:teams:check": "node src/scripts/migrateTenantData.js",
+    "migrate:teams": "node src/scripts/migrateTenantData.js --apply",
+    "migrate:roles:check": "node src/scripts/migrateSystemRoles.js",
+    "migrate:roles": "node src/scripts/migrateSystemRoles.js --apply",
     "start": "node server.js",
     "dev": "nodemon server.js",
     "init-db": "node src/scripts/initDb.js"
@@ -25,6 +30,7 @@
     "sharp": "^0.35.6"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "nodemon": "^3.1.14",
+    "playwright": "^1.66.1"
   }
 }

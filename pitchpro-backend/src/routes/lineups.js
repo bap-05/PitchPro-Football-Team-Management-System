@@ -1,3 +1,4 @@
+const { teamRecipients } = require('../services/teamMembers');
 const express = require('express');
 const mongoose = require('mongoose');
 const { Match, Season, Team, Player, SeasonRegistration, Suspension, Lineup, AuditLog, User } = require('../models');
@@ -12,7 +13,7 @@ router.use(authenticate, requireReadyUser);
 router.get('/:matchId/lineup', async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.matchId)) throw fail(404, 'NOT_FOUND', 'Không tìm thấy trận đấu.');
-    const match = await Match.findById(req.params.matchId).lean();
+    const match = await Match.findOne({ _id: req.params.matchId, teamId: req.teamId }).lean();
     if (!match || (req.user.role === 'PLAYER' && match.publicationState !== 'PUBLISHED')) throw fail(404, 'NOT_FOUND', 'Không tìm thấy trận đấu.');
     const lineup = await Lineup.findOne({ matchId: match._id, ...(req.user.role === 'PLAYER' ? { status: 'PUBLISHED' } : {}) }).lean();
     return res.json({ lineup });
@@ -35,7 +36,7 @@ router.put('/:matchId/lineup', requireRole('ADMIN', 'MANAGER'), async (req, res,
   try {
     let result;
     await session.withTransaction(async () => {
-      const match = await Match.findOneAndUpdate({ _id: req.params.matchId, status: 'SCHEDULED' }, { $inc: { version: 1 } }, { session, returnDocument: 'after' });
+      const match = await Match.findOneAndUpdate({ _id: req.params.matchId, teamId: req.teamId, status: 'SCHEDULED' }, { $inc: { version: 1 } }, { session, returnDocument: 'after' });
       if (!match) throw fail(409, 'MATCH_UNAVAILABLE', 'Trận đấu không tồn tại hoặc không còn cho phép chỉnh đội hình.');
       const season = await Season.findOneAndUpdate({ _id: match.seasonId, teamId: match.teamId, status: { $in: ['PLANNED', 'ACTIVE'] } }, { $inc: { version: 1 } }, { session, returnDocument: 'after' });
       if (!season) throw fail(409, 'SEASON_UNAVAILABLE', 'Mùa giải không tồn tại hoặc đã đóng.');
@@ -59,10 +60,10 @@ router.put('/:matchId/lineup', requireRole('ADMIN', 'MANAGER'), async (req, res,
       lineup.set(data);
       lineup.editVersion = editVersion + 1;
       await lineup.save({ session });
-      await new AuditLog({ actorId: req.user._id, action: publish ? 'PUBLISH_LINEUP' : 'SAVE_LINEUP_DRAFT', entityType: 'LINEUP', entityId: lineup._id, changedFields: { matchId: match._id, formation } }).save({ session });
+      await new AuditLog({ teamId: req.teamId, actorId: req.user._id, action: publish ? 'PUBLISH_LINEUP' : 'SAVE_LINEUP_DRAFT', entityType: 'LINEUP', entityId: lineup._id, changedFields: { matchId: match._id, formation } }).save({ session });
       if (firstPublish || changedPublished) {
-        const recipients = await User.find({ role: 'PLAYER', status: 'ACTIVE', playerId: { $ne: null } }).select('_id').session(session).lean();
-        await enqueueNotification(session, { recipients, type: 'LINEUP_PUBLISHED', entityType: 'MATCH', entityId: match._id, title: `Đội hình trận gặp ${match.opponent} ${firstPublish ? 'đã công bố' : 'đã cập nhật'}`, content: `Sơ đồ ${formation}` });
+        const recipients = await teamRecipients(req.teamId, { role: 'PLAYER', playerId: { $ne: null } }, session);
+        await enqueueNotification(session, { teamId: req.teamId, recipients, type: 'LINEUP_PUBLISHED', entityType: 'MATCH', entityId: match._id, title: `Đội hình trận gặp ${match.opponent} ${firstPublish ? 'đã công bố' : 'đã cập nhật'}`, content: `Sơ đồ ${formation}` });
       }
       result = lineup.toObject();
     });

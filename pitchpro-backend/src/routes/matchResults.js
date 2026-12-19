@@ -1,3 +1,4 @@
+const { teamRecipients } = require('../services/teamMembers');
 const express = require('express');
 const mongoose = require('mongoose');
 const { Match, Lineup, Season, Team, Player, SeasonRegistration, Suspension, MatchEvent, PlayerMatchStat, AuditLog, User, Notification } = require('../models');
@@ -8,20 +9,20 @@ const router = express.Router();
 const staff = [authenticate, requireReadyUser, requireRole('ADMIN', 'MANAGER')];
 const fail = (status, message) => Object.assign(new Error(message), { status });
 async function transaction(work) { const session = await mongoose.startSession(); try { let result; await session.withTransaction(async () => { result = await work(session); }); return result; } finally { await session.endSession(); } }
-async function lockedMatch(id, session, activeOnly = false) {
+async function lockedMatch(id, teamId, session, activeOnly = false) {
   if (!mongoose.isValidObjectId(id)) throw fail(404, 'Không tìm thấy trận đấu.');
-  const match = await Match.findById(id).session(session); if (!match) throw fail(404, 'Không tìm thấy trận đấu.');
+  const match = await Match.findOne({ _id: id, teamId }).session(session); if (!match) throw fail(404, 'Không tìm thấy trận đấu.');
   const season = await Season.findOneAndUpdate({ _id: match.seasonId, teamId: match.teamId, status: activeOnly ? 'ACTIVE' : { $in: ['ACTIVE', 'PLANNED'] } }, { $inc: { version: 1 } }, { session, returnDocument: 'after' });
   if (!season) throw fail(409, 'Mùa giải không cho phép thao tác.'); return match;
 }
-async function audit(user, action, match, session, reason) { await new AuditLog({ actorId: user._id, action, entityType: 'MATCH', entityId: match._id, reason: reason || null }).save({ session }); }
+async function audit(user, action, match, session, reason) { await new AuditLog({ teamId: match.teamId, actorId: user._id, action, entityType: 'MATCH', entityId: match._id, reason: reason || null }).save({ session }); }
 
 router.post('/:id/status', ...staff, async (req, res, next) => {
   try {
     const { status, reason } = req.body || {};
     if (!['IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'POSTPONED'].includes(status) || (['CANCELLED', 'POSTPONED'].includes(status) && (typeof reason !== 'string' || reason.trim().length < 3))) throw fail(400, 'Trạng thái hoặc lý do không hợp lệ.');
     const match = await transaction(async (session) => {
-      const item = await lockedMatch(req.params.id, session, status === 'IN_PROGRESS');
+      const item = await lockedMatch(req.params.id, req.teamId, session, status === 'IN_PROGRESS');
       const allowed = { SCHEDULED: ['IN_PROGRESS', 'CANCELLED', 'POSTPONED'], IN_PROGRESS: ['COMPLETED', 'CANCELLED'], POSTPONED: ['CANCELLED'] };
       if (!(allowed[item.status] || []).includes(status)) throw fail(409, 'Không thể chuyển trạng thái trận đấu.');
       if (status === 'IN_PROGRESS') {
@@ -38,8 +39,8 @@ router.post('/:id/status', ...staff, async (req, res, next) => {
       }
       item.status = status; item.scheduleRevision = (item.scheduleRevision ?? 0) + 1; await item.save({ session }); await audit(req.user, `MATCH_${status}`, item, session, reason);
       if (['CANCELLED', 'POSTPONED'].includes(status) && item.publicationState === 'PUBLISHED') {
-        const recipients = await User.find({ role: 'PLAYER', status: 'ACTIVE', playerId: { $ne: null } }).select('_id').session(session).lean();
-        await enqueueNotification(session, { recipients, type: `MATCH_${status}`, entityType: 'MATCH', entityId: item._id, title: `Trận gặp ${item.opponent} ${status === 'CANCELLED' ? 'đã hủy' : 'đã hoãn'}`, content: reason.trim() });
+        const recipients = await teamRecipients(req.teamId, { role: 'PLAYER', playerId: { $ne: null } }, session);
+        await enqueueNotification(session, { teamId: req.teamId, recipients, type: `MATCH_${status}`, entityType: 'MATCH', entityId: item._id, title: `Trận gặp ${item.opponent} ${status === 'CANCELLED' ? 'đã hủy' : 'đã hoãn'}`, content: reason.trim() });
       }
       return item.toObject();
     });
@@ -49,7 +50,7 @@ router.post('/:id/status', ...staff, async (req, res, next) => {
 router.post('/:id/result/reopen', ...staff, async (req, res, next) => {
   try {
     if (typeof req.body?.reason !== 'string' || req.body.reason.trim().length < 3) throw fail(400, 'Cần nhập lý do mở lại kết quả.');
-    const match = await transaction(async (session) => { const item = await lockedMatch(req.params.id, session); if (item.status !== 'COMPLETED' || item.resultState !== 'CONFIRMED') throw fail(409, 'Kết quả không thể mở lại.'); item.resultState = 'DRAFT'; item.resultVersion = (item.resultVersion || 0) + 1; item.confirmedAt = null; item.confirmedBy = null; await item.save({ session }); await Notification.updateMany({ deduplicationKey: `result-draft:${item._id}` }, { $set: { readAt: null, createdAt: new Date() } }, { session, timestamps: false }); await audit(req.user, 'REOPEN_RESULT', item, session, req.body.reason.trim()); return item.toObject(); });
+    const match = await transaction(async (session) => { const item = await lockedMatch(req.params.id, req.teamId, session); if (item.status !== 'COMPLETED' || item.resultState !== 'CONFIRMED') throw fail(409, 'Kết quả không thể mở lại.'); item.resultState = 'DRAFT'; item.resultVersion = (item.resultVersion || 0) + 1; item.confirmedAt = null; item.confirmedBy = null; await item.save({ session }); await Notification.updateMany({ teamId: req.teamId, deduplicationKey: `result-draft:${item._id}` }, { $set: { readAt: null, createdAt: new Date() } }, { session, timestamps: false }); await audit(req.user, 'REOPEN_RESULT', item, session, req.body.reason.trim()); return item.toObject(); });
     return res.json({ match });
   } catch (e) { return next(e); }
 });
@@ -59,7 +60,7 @@ router.put('/:id/result', ...staff, async (req, res, next) => {
     const b = req.body || {}, scoreFor = Number(b.scoreFor), scoreAgainst = Number(b.scoreAgainst), duration = Number(b.actualDurationSeconds);
     if (!Array.isArray(b.events) || !Array.isArray(b.stats) || typeof b.confirm !== 'boolean' || !Number.isInteger(b.resultVersion) || b.resultVersion < 0 || !Number.isInteger(scoreFor) || scoreFor < 0 || !Number.isInteger(scoreAgainst) || scoreAgainst < 0 || !Number.isInteger(duration) || duration < 1 || duration > 14400) throw fail(400, 'Dữ liệu kết quả hoặc phiên bản không hợp lệ.');
     const result = await transaction(async (session) => {
-      const match = await lockedMatch(req.params.id, session);
+      const match = await lockedMatch(req.params.id, req.teamId, session);
       if (!['IN_PROGRESS', 'COMPLETED'].includes(match.status) || match.resultState !== 'DRAFT' || (b.confirm && match.status !== 'COMPLETED')) throw fail(409, 'Chỉ có thể sửa bản nháp trận đang diễn ra hoặc đã kết thúc; xác nhận sau khi kết thúc.');
       if ((match.resultVersion || 0) !== b.resultVersion) throw Object.assign(fail(409, 'Kết quả đã được cập nhật bởi người khác. Hãy tải lại dữ liệu trước khi lưu.'), { code: 'RESULT_VERSION_CONFLICT' });
       const lineup = await Lineup.findOne({ matchId: match._id, status: 'PUBLISHED' }).session(session).lean();

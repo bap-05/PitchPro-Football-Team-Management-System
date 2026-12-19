@@ -3,6 +3,8 @@ const bcrypt = require('bcryptjs');
 
 const userSchema = new mongoose.Schema(
   {
+    systemRole: { type: String, enum: ['ADMIN', 'USER'], default: 'USER' },
+    managedByTeamId: { type: mongoose.Schema.Types.ObjectId, ref: 'Team', default: null },
     fullName: { type: String, trim: true, default: null, maxlength: 100 },
     email: {
       type: String,

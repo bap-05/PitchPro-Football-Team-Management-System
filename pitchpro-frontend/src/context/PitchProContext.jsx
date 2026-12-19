@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiClient, refreshSession, setAccessToken, getMutationState } from '../api/client';
+import { apiClient, refreshSession, setAccessToken, getMutationState, setActiveTeam } from '../api/client';
 import { PitchProContext, useToast } from './contexts';
 import { missingLineupAppearances } from '../utils/matchHistory';
 
@@ -9,6 +9,9 @@ const normalizeUser = (user) => user ? { ...user, fullName: user.fullName || use
 
 export function PitchProProvider({ children }) {
   const { addToast } = useToast();
+  const [teams, setTeams] = useState([]);
+  const [selectedTeamId, setSelectedTeamId] = useState('');
+  const [teamsLoaded, setTeamsLoaded] = useState(false);
   const [team, setTeam] = useState(EMPTY_TEAM);
   const [seasons, setSeasons] = useState([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState('');
@@ -44,11 +47,46 @@ export function PitchProProvider({ children }) {
 
   const currentUserId = currentUser?._id;
   const mustChangePassword = currentUser?.mustChangePassword;
+  const clearTeamData = useCallback(() => {
+    setTeam(EMPTY_TEAM); setSeasons([]); setPlayers([]); setHistoricalPlayers([]); setRegistrations([]); setRatings([]); setSuspensions([]); setTactics([]); setMatches([]); setLineups([]); setMatchEvents([]); setPlayerMatchStats([]); setTrainings([]); setAttendances([]); setUsers([]); setNotifications([]); setUnreadNotificationCount(0); setNotificationCursor(undefined); setAuditLogs([]); setSelectedSeasonId(''); setDataError('');
+  }, []);
+  const selectTeam = useCallback((entry) => {
+    if (getMutationState().pending) { addToast('Vui lòng đợi thao tác lưu hoàn tất trước khi chuyển đội.', 'error'); return false; }
+    setActiveTeam(entry?._id);
+    clearTeamData();
+    setSelectedTeamId(entry?._id || '');
+    setCurrentUser((user) => user ? { ...user, role: entry?.membership?.role || null, playerId: entry?.membership?.playerId || null } : user);
+    setDataLoading(Boolean(entry));
+    if (entry) { setTeam(entry); sessionStorage.setItem(`pitchpro-team:${currentUserId}`, entry._id); }
+    setReloadKey((key) => key + 1);
+    return true;
+  }, [addToast, clearTeamData, currentUserId]);
+  const handleTeamAccessError = useCallback((error) => {
+    if (error.response?.data?.error?.code !== 'TEAM_ACCESS_DENIED') return false;
+    setActiveTeam(null); clearTeamData(); setSelectedTeamId(''); setDataLoading(false);
+    setCurrentUser((user) => user ? { ...user, role: null, playerId: null } : null);
+    return true;
+  }, [clearTeamData]);
   useEffect(() => {
     if (!currentUserId || mustChangePassword) return undefined;
     let active = true;
+    apiClient.get('/teams').then(({ data }) => {
+      if (!active) return;
+      setTeams(data.teams); setTeamsLoaded(true);
+      const saved = sessionStorage.getItem(`pitchpro-team:${currentUserId}`);
+      const entry = data.teams.find((t) => t._id === saved) || data.teams[0];
+      setActiveTeam(entry?._id); setSelectedTeamId(entry?._id || '');
+      setCurrentUser((user) => ({ ...user, role: entry?.membership?.role || null, playerId: entry?.membership?.playerId || null }));
+      setDataLoading(Boolean(entry));
+    }).catch((error) => { if (active) { setDataError(messageFor(error)); setDataLoading(false); setTeamsLoaded(true); } });
+    return () => { active = false; };
+  }, [currentUserId, mustChangePassword]);
+  useEffect(() => {
+    if (!currentUserId || mustChangePassword || !selectedTeamId) return undefined;
+    let active = true;
     apiClient.get('/bootstrap').then(({ data }) => {
       if (!active) return;
+      if (data.currentUser) setCurrentUser(normalizeUser(data.currentUser));
       setTeam(data.team); setSeasons(data.seasons); setPlayers(data.players); setHistoricalPlayers(data.historicalPlayers || []); setRegistrations(data.registrations);
       setRatings(data.ratings); setSuspensions(data.suspensions); setTactics(data.tactics); setMatches(data.matches);
       setLineups(data.lineups); setMatchEvents(data.matchEvents); setPlayerMatchStats(data.playerMatchStats);
@@ -58,18 +96,19 @@ export function PitchProProvider({ children }) {
       setDataError(''); setDataLoading(false);
     }).catch((error) => {
       if (!active) return;
+      if (handleTeamAccessError(error)) return;
       setDataError(messageFor(error)); setDataLoading(false);
     });
     return () => { active = false; };
-  }, [currentUserId, mustChangePassword, reloadKey]);
+  }, [currentUserId, mustChangePassword, reloadKey, selectedTeamId, handleTeamAccessError]);
 
   useEffect(() => {
-    if (!currentUserId || mustChangePassword) return undefined;
+    if (!currentUserId || mustChangePassword || !selectedTeamId) return undefined;
     let active = true;
     const refresh = async () => {
       if (document.visibilityState === 'hidden') return;
       try { const { data } = await apiClient.get('/notifications'); if (active) { setNotifications((old) => [...data.notifications, ...old.filter((n) => !data.notifications.some((fresh) => fresh._id === n._id))]); setUnreadNotificationCount(data.unreadCount); setNotificationCursor((previous) => previous === undefined ? data.nextCursor : previous); } } catch { /* retry on the next interval */ }
-      if (currentUser?.role === 'ADMIN') {
+      if (['ADMIN', 'MANAGER'].includes(currentUser?.role)) {
         try { const { data } = await apiClient.get('/admin/audit-logs'); if (active) setAuditLogs(data.auditLogs); } catch { /* retry on the next interval */ }
       }
       const before = getMutationState();
@@ -78,17 +117,19 @@ export function PitchProProvider({ children }) {
         const { data } = await apiClient.get('/bootstrap');
         const after = getMutationState();
         if (!active || after.pending || before.revision !== after.revision) return;
-        setTeam(data.team); setSeasons(data.seasons); setPlayers(data.players); setHistoricalPlayers(data.historicalPlayers || []); setRegistrations(data.registrations);
+        if (data.currentUser) setCurrentUser(normalizeUser(data.currentUser));
+      setTeam(data.team); setSeasons(data.seasons); setPlayers(data.players); setHistoricalPlayers(data.historicalPlayers || []); setRegistrations(data.registrations);
         setRatings(data.ratings); setSuspensions(data.suspensions); setTactics(data.tactics); setMatches(data.matches);
         setLineups(data.lineups); setMatchEvents(data.matchEvents); setPlayerMatchStats(data.playerMatchStats);
         setTrainings(data.trainings); setAttendances(data.attendances); setUsers(data.users.map(normalizeUser));
-      } catch { /* retry on the next interval */ }
+        setAuditLogs(data.auditLogs);
+      } catch (error) { if (active) handleTeamAccessError(error); }
     };
     refresh();
     const timer = setInterval(refresh, 10000);
     document.addEventListener('visibilitychange', refresh);
     return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [currentUserId, mustChangePassword, currentUser?.role]);
+  }, [currentUserId, mustChangePassword, currentUser?.role, selectedTeamId, handleTeamAccessError]);
 
   const selectedSeason = useMemo(() => seasons.find((s) => s._id === selectedSeasonId) || seasons[0], [seasons, selectedSeasonId]);
   const isSeasonClosed = selectedSeason?.status === 'CLOSED';
@@ -101,6 +142,7 @@ export function PitchProProvider({ children }) {
     try {
       const { data } = await apiClient.get('/bootstrap');
       const target = notification.entityType === 'MATCH' ? data.matches.find((m) => m._id === notification.entityId) : notification.entityType === 'TRAINING' ? data.trainings.find((t) => t._id === notification.entityId) : null;
+      if (data.currentUser) setCurrentUser(normalizeUser(data.currentUser));
       setTeam(data.team); setSeasons(data.seasons); setPlayers(data.players); setHistoricalPlayers(data.historicalPlayers || []); setRegistrations(data.registrations);
       setRatings(data.ratings); setSuspensions(data.suspensions); setTactics(data.tactics); setMatches(data.matches);
       setLineups(data.lineups); setMatchEvents(data.matchEvents); setPlayerMatchStats(data.playerMatchStats);
@@ -126,6 +168,7 @@ export function PitchProProvider({ children }) {
   const logout = async () => {
     try { await apiClient.post('/auth/logout'); }
     catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
+    setActiveTeam(null); setSelectedTeamId(''); setTeams([]); setTeamsLoaded(false);
     setAccessToken(null); setCurrentUser(null); setDataError(''); setDataLoading(false);
     setTeam(EMPTY_TEAM); setSeasons([]); setPlayers([]); setHistoricalPlayers([]); setRegistrations([]); setRatings([]); setSuspensions([]); setTactics([]); setMatches([]); setLineups([]); setMatchEvents([]); setPlayerMatchStats([]); setTrainings([]); setAttendances([]); setUsers([]); setNotifications([]); setUnreadNotificationCount(0); setNotificationCursor(undefined); setAuditLogs([]); setSelectedSeasonId('');
     return { ok: true };
@@ -133,6 +176,7 @@ export function PitchProProvider({ children }) {
   const changePassword = async (currentPassword, newPassword) => {
     try {
       await apiClient.post('/auth/change-password', { currentPassword, newPassword });
+      setActiveTeam(null); setSelectedTeamId(''); setTeams([]); setTeamsLoaded(false); clearTeamData();
       setAccessToken(null); setCurrentUser(null); setDataLoading(false);
       addToast('Đã đổi mật khẩu. Vui lòng đăng nhập lại.', 'success');
       return { ok: true };
@@ -249,11 +293,11 @@ export function PitchProProvider({ children }) {
     catch (error) { addToast(messageFor(error), 'error'); return null; }
   };
   const updateUserAccess = async (id, payload) => {
-    try { const { data } = await apiClient.put(`/admin/users/${id}/access`, payload); setUsers((old) => old.map((u) => u._id === id ? normalizeUser(data.user) : u)); addToast('Đã cập nhật quyền tài khoản.', 'success'); return { ok: true }; }
+    try { const { data } = await apiClient.put(`/admin/users/${id}/access`, { ...payload, membershipVersion: users.find((u) => u._id === id)?.membershipVersion }); setUsers((old) => old.map((u) => u._id === id ? normalizeUser(data.user) : u)); addToast('Đã cập nhật quyền tài khoản.', 'success'); return { ok: true }; }
     catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
   const resetUserPassword = async (id) => {
-    try { const { data } = await apiClient.post(`/admin/users/${id}/reset-password`); setUsers((old) => old.map((u) => u._id === id ? normalizeUser(data.user) : u)); addToast('Đã đặt lại mật khẩu.', 'success'); return data; }
+    try { const { data } = await apiClient.post(`/admin/users/${id}/reset-password`, { membershipVersion: users.find((u) => u._id === id)?.membershipVersion }); setUsers((old) => old.map((u) => u._id === id ? normalizeUser(data.user) : u)); addToast('Đã đặt lại mật khẩu.', 'success'); return data; }
     catch (error) { addToast(messageFor(error), 'error'); return null; }
   };
   const uploadTeamLogo = async (file) => {
@@ -261,11 +305,11 @@ export function PitchProProvider({ children }) {
     catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
   const toggleUserLock = async (id) => {
-    try { const { data } = await apiClient.post(`/admin/users/${id}/toggle-lock`); setUsers((old) => old.map((u) => u._id === id ? normalizeUser(data.user) : u)); addToast('Đã cập nhật tài khoản.', 'success'); return { ok: true }; }
+    try { const { data } = await apiClient.post(`/admin/users/${id}/toggle-lock`, { membershipVersion: users.find((u) => u._id === id)?.membershipVersion }); setUsers((old) => old.map((u) => u._id === id ? normalizeUser(data.user) : u)); addToast('Đã cập nhật tài khoản.', 'success'); return { ok: true }; }
     catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
   const deleteUser = async (id) => {
-    try { await apiClient.delete(`/admin/users/${id}`); setUsers((old) => old.filter((user) => user._id !== id)); addToast('Đã xóa tài khoản.', 'success'); return { ok: true }; }
+    try { await apiClient.delete(`/admin/users/${id}`, { data: { membershipVersion: users.find((u) => u._id === id)?.membershipVersion } }); setUsers((old) => old.filter((user) => user._id !== id)); addToast('Đã gỡ thành viên khỏi đội.', 'success'); return { ok: true }; }
     catch (error) { addToast(messageFor(error), 'error'); return { ok: false }; }
   };
   const updateTeam = async (payload) => {
@@ -397,6 +441,7 @@ export function PitchProProvider({ children }) {
   }, [matches, selectedSeasonId, playerMatchStats, matchEvents, lineups, trainings, attendances]);
 
   const value = {
+    teams, setTeams, selectedTeamId, teamsLoaded, selectTeam,
     team,
     seasons,
     selectedSeason,

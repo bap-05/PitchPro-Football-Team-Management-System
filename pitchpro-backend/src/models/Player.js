@@ -4,6 +4,7 @@ const POSITIONS = ['GK', 'CB', 'LB', 'RB', 'LWB', 'RWB', 'DM', 'CM', 'AM', 'LW',
 
 const playerSchema = new mongoose.Schema(
   {
+    teamId: { type: mongoose.Schema.Types.ObjectId, ref: 'Team', index: true },
     fullName: {
       type: String,
       required: [true, 'Full name is required'],

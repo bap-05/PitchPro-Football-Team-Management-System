@@ -1,3 +1,4 @@
+const { teamRecipients } = require('../services/teamMembers');
 ﻿const express = require('express');
 const mongoose = require('mongoose');
 const { Match, Season, TrainingSession, AuditLog, User } = require('../models');
@@ -11,7 +12,7 @@ router.get('/', async (req, res, next) => {
   try {
     const { seasonId } = req.query;
     if (typeof seasonId !== 'string' || !mongoose.isValidObjectId(seasonId)) throw fail(400, 'INVALID_SEASON', 'Vui lòng chọn mùa giải hợp lệ.');
-    const season = await Season.findById(seasonId).lean();
+    const season = await Season.findOne({ _id: seasonId, teamId: req.teamId }).lean();
     if (!season) throw fail(404, 'NOT_FOUND', 'Không tìm thấy mùa giải.');
     const matches = await Match.find({ teamId: season.teamId, seasonId, ...(req.user.role === 'PLAYER' ? { publicationState: 'PUBLISHED' } : {}) }).sort({ scheduledAt: -1 }).lean();
     if (req.user.role === 'PLAYER') matches.forEach((match) => {
@@ -32,7 +33,7 @@ router.post('/', requireRole('ADMIN', 'MANAGER'), async (req, res, next) => {
   try {
     let created;
     await session.withTransaction(async () => {
-      const season = await Season.findOneAndUpdate({ _id: body.seasonId, status: { $in: ['ACTIVE','PLANNED'] } }, { $inc: { version: 1 } }, { session, returnDocument: 'after' });
+      const season = await Season.findOneAndUpdate({ _id: body.seasonId, teamId: req.teamId, status: { $in: ['ACTIVE','PLANNED'] } }, { $inc: { version: 1 } }, { session, returnDocument: 'after' });
       if (!season) throw fail(409, 'SEASON_UNAVAILABLE', 'Mùa giải không tồn tại hoặc đã đóng.');
       if (start < season.startDate || end > season.endDate) throw fail(400, 'OUTSIDE_SEASON', 'Thời gian trận đấu phải nằm trong mùa giải.');
       const matches = await Match.find({ seasonId: season._id, status: { $nin: ['CANCELLED', 'POSTPONED'] }, scheduledAt: { $lt: end } }).session(session).lean();
@@ -42,7 +43,7 @@ router.post('/', requireRole('ADMIN', 'MANAGER'), async (req, res, next) => {
       if ((matchConflict || trainingConflict) && reason.length < 3) throw fail(409, 'SCHEDULE_CONFLICT', 'Lịch bị trùng. Vui lòng cung cấp lý do xác nhận.');
       const match = new Match({ teamId: season.teamId, seasonId: season._id, opponent: body.opponent.trim(), competition: body.competition.trim(), scheduledAt: start, expectedEndsAt: end, venue: body.venue.trim(), venueType: body.venueType, regulationMinutes: body.regulationMinutes, maxSubstitutes: body.maxSubstitutes, maxSubstitutions: body.maxSubstitutions, status: 'SCHEDULED', publicationState: 'DRAFT' });
       await match.save({ session });
-      await new AuditLog({ actorId: req.user._id, action: 'CREATE_MATCH', entityType: 'MATCH', entityId: match._id, changedFields: { opponent: match.opponent, scheduledAt: start }, reason: reason || null }).save({ session });
+      await new AuditLog({ teamId: req.teamId, actorId: req.user._id, action: 'CREATE_MATCH', entityType: 'MATCH', entityId: match._id, changedFields: { opponent: match.opponent, scheduledAt: start }, reason: reason || null }).save({ session });
       created = match.toObject();
     });
     return res.status(201).json({ match: created });
@@ -58,7 +59,7 @@ router.put('/:matchId/schedule', requireRole('ADMIN', 'MANAGER'), async (req, re
   try {
     let result;
     await session.withTransaction(async () => {
-      const match = await Match.findById(req.params.matchId).session(session);
+      const match = await Match.findOne({ _id: req.params.matchId, teamId: req.teamId }).session(session);
       if (!match || !['SCHEDULED', 'POSTPONED'].includes(match.status)) throw fail(409, 'MATCH_UNAVAILABLE', 'Trận đấu không thể đổi lịch.');
       if ((match.scheduleRevision ?? 0) !== b.scheduleRevision) throw fail(409, 'MATCH_SCHEDULE_VERSION_CONFLICT', 'Lịch trận đã thay đổi. Hãy tải lại trang trước khi lưu.');
       const season = await Season.findOneAndUpdate({ _id: match.seasonId, teamId: match.teamId, status: { $in: ['ACTIVE', 'PLANNED'] } }, { $inc: { version: 1 } }, { session, returnDocument: 'after' });
@@ -71,10 +72,10 @@ router.put('/:matchId/schedule', requireRole('ADMIN', 'MANAGER'), async (req, re
       match.set({ scheduledAt: start, expectedEndsAt: end, venue: b.venue.trim(), status: 'SCHEDULED' });
       match.scheduleRevision = b.scheduleRevision + 1;
       await match.save({ session });
-      await new AuditLog({ actorId: req.user._id, action: 'RESCHEDULE_MATCH', entityType: 'MATCH', entityId: match._id, reason: b.reason.trim(), changedFields: { previous, scheduledAt: start, expectedEndsAt: end, venue: match.venue, conflictReason: b.conflictReason || null } }).save({ session });
+      await new AuditLog({ teamId: req.teamId, actorId: req.user._id, action: 'RESCHEDULE_MATCH', entityType: 'MATCH', entityId: match._id, reason: b.reason.trim(), changedFields: { previous, scheduledAt: start, expectedEndsAt: end, venue: match.venue, conflictReason: b.conflictReason || null } }).save({ session });
       if (match.publicationState === 'PUBLISHED') {
-        const recipients = await User.find({ role: 'PLAYER', status: 'ACTIVE', playerId: { $ne: null } }).select('_id').session(session).lean();
-        await enqueueNotification(session, { recipients, type: 'MATCH_RESCHEDULED', entityType: 'MATCH', entityId: match._id, title: `Đổi lịch trận gặp ${match.opponent}`, content: match.venue });
+        const recipients = await teamRecipients(req.teamId, { role: 'PLAYER', playerId: { $ne: null } }, session);
+        await enqueueNotification(session, { teamId: req.teamId, recipients, type: 'MATCH_RESCHEDULED', entityType: 'MATCH', entityId: match._id, title: `Đổi lịch trận gặp ${match.opponent}`, content: match.venue });
       }
       result = match.toObject();
     });
@@ -88,7 +89,7 @@ router.post('/:matchId/publish', requireRole('ADMIN', 'MANAGER'), async (req, re
   try {
     let result;
     await session.withTransaction(async () => {
-      const match = await Match.findById(req.params.matchId).session(session);
+      const match = await Match.findOne({ _id: req.params.matchId, teamId: req.teamId }).session(session);
       if (!match) throw fail(404, 'NOT_FOUND', 'Không tìm thấy trận đấu.');
       const season = await Season.findOneAndUpdate({ _id: match.seasonId, teamId: match.teamId, status: { $in: ['ACTIVE','PLANNED'] } }, { $inc: { version: 1 } }, { session, returnDocument: 'after' });
       if (!season) throw fail(409, 'SEASON_UNAVAILABLE', 'Mùa giải không tồn tại hoặc đã đóng.');
@@ -97,9 +98,9 @@ router.post('/:matchId/publish', requireRole('ADMIN', 'MANAGER'), async (req, re
       match.publicationState = 'PUBLISHED';
       match.publishedAt = new Date();
       await match.save({ session });
-      await new AuditLog({ actorId: req.user._id, action: 'PUBLISH_MATCH', entityType: 'MATCH', entityId: match._id, changedFields: { publicationState: 'PUBLISHED' } }).save({ session });
-      const users = await User.find({ role: 'PLAYER', status: 'ACTIVE', playerId: { $ne: null } }).select('_id').session(session).lean();
-      await enqueueNotification(session, { recipients: users, type: 'MATCH_PUBLISHED', entityType: 'MATCH', entityId: match._id, title: `Công bố lịch đấu: gặp ${match.opponent}`, content: 'Xem chi tiết thời gian và địa điểm trong mục Trận đấu.' });
+      await new AuditLog({ teamId: req.teamId, actorId: req.user._id, action: 'PUBLISH_MATCH', entityType: 'MATCH', entityId: match._id, changedFields: { publicationState: 'PUBLISHED' } }).save({ session });
+      const users = await teamRecipients(req.teamId, { role: 'PLAYER', playerId: { $ne: null } }, session);
+      await enqueueNotification(session, { teamId: req.teamId, recipients: users, type: 'MATCH_PUBLISHED', entityType: 'MATCH', entityId: match._id, title: `Công bố lịch đấu: gặp ${match.opponent}`, content: 'Xem chi tiết thời gian và địa điểm trong mục Trận đấu.' });
       result = match.toObject();
     });
     return res.json({ match: result });

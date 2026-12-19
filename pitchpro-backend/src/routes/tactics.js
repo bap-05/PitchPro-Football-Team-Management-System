@@ -9,7 +9,7 @@ router.post('/', authenticate, requireReadyUser, requireRole('ADMIN', 'MANAGER')
   try {
     const { name, formation, slots } = req.body || {};
     if (!validTactic({ name, formation, slots })) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Mẫu chiến thuật không hợp lệ.' } });
-    const team = await Team.findOne();
+    const team = await Team.findById(req.teamId);
     if (!team) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Không tìm thấy đội bóng.' } });
     const session = await mongoose.startSession();
     let tactic;
@@ -17,7 +17,7 @@ router.post('/', authenticate, requireReadyUser, requireRole('ADMIN', 'MANAGER')
       await session.withTransaction(async () => {
         tactic = new TacticTemplate({ teamId: team._id, name: name.trim(), formation, slots: slots.map(({ role, x, y }) => ({ role, x, y })), createdBy: req.user._id });
         await tactic.save({ session });
-        await new AuditLog({ actorId: req.user._id, action: 'CREATE_TACTIC', entityType: 'TACTIC', entityId: tactic._id }).save({ session });
+        await new AuditLog({ teamId: req.teamId, actorId: req.user._id, action: 'CREATE_TACTIC', entityType: 'TACTIC', entityId: tactic._id }).save({ session });
       });
     } finally { await session.endSession(); }
     return res.status(201).json({ tactic });
@@ -30,12 +30,12 @@ router.patch('/:id', authenticate, requireReadyUser, requireRole('ADMIN', 'MANAG
   try {
     let result;
     await session.withTransaction(async () => {
-      const tactic = await TacticTemplate.findById(req.params.id).session(session);
+      const tactic = await TacticTemplate.findOne({ _id: req.params.id, teamId: req.teamId }).session(session);
       if (!tactic) throw Object.assign(new Error('Không tìm thấy mẫu chiến thuật.'), { status: 404 });
       if ((tactic.editRevision ?? 0) !== editRevision) throw Object.assign(new Error('Mẫu chiến thuật đã thay đổi. Hãy tải lại trang.'), { status: 409, code: 'TACTIC_VERSION_CONFLICT' });
       tactic.set({ name: name.trim(), formation, slots: slots.map(({ role, x, y }) => ({ role, x, y })), editRevision: editRevision + 1 });
       await tactic.save({ session });
-      await new AuditLog({ actorId: req.user._id, action: 'UPDATE_TACTIC', entityType: 'TACTIC', entityId: tactic._id }).save({ session });
+      await new AuditLog({ teamId: req.teamId, actorId: req.user._id, action: 'UPDATE_TACTIC', entityType: 'TACTIC', entityId: tactic._id }).save({ session });
       result = tactic.toObject();
     });
     return res.json({ tactic: result });
@@ -47,13 +47,13 @@ router.delete('/:id', authenticate, requireReadyUser, requireRole('ADMIN', 'MANA
   const session = await mongoose.startSession();
   try {
     await session.withTransaction(async () => {
-      const tactic = await TacticTemplate.findById(req.params.id).session(session);
+      const tactic = await TacticTemplate.findOne({ _id: req.params.id, teamId: req.teamId }).session(session);
       if (!tactic) throw Object.assign(new Error('Không tìm thấy mẫu chiến thuật.'), { status: 404 });
       if ((tactic.editRevision ?? 0) !== editRevision) throw Object.assign(new Error('Mẫu chiến thuật đã thay đổi. Hãy tải lại trang.'), { status: 409, code: 'TACTIC_VERSION_CONFLICT' });
       await Team.updateOne({ _id: tactic.teamId }, { $inc: { version: 1 } }).session(session);
       if (await TacticTemplate.countDocuments({ teamId: tactic.teamId }).session(session) <= 1) throw Object.assign(new Error('Cần giữ lại ít nhất một mẫu chiến thuật.'), { status: 409 });
       await tactic.deleteOne({ session });
-      await new AuditLog({ actorId: req.user._id, action: 'DELETE_TACTIC', entityType: 'TACTIC', entityId: tactic._id }).save({ session });
+      await new AuditLog({ teamId: req.teamId, actorId: req.user._id, action: 'DELETE_TACTIC', entityType: 'TACTIC', entityId: tactic._id }).save({ session });
     });
     return res.status(204).end();
   } catch (error) { return next(error); } finally { await session.endSession(); }

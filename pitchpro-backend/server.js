@@ -3,12 +3,14 @@ const http = require('http');
 const app = require('./src/app');
 const connectDB = require('./src/config/db');
 const { startNotificationWorker } = require('./src/services/notificationQueue');
+const { assertTenantReady } = require('./src/services/tenantReadiness');
 
 const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
   // Connect to Database
   await connectDB();
+  await assertTenantReady();
   startNotificationWorker();
 
   const server = http.createServer(app);
